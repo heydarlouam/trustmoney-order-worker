@@ -20,7 +20,7 @@ sequenceDiagram
     participant E as Python Engine
 
     F->>W: POST /v1/order-intents  (Authorization: Bearer <Supabase JWT>)
-    W->>W: 1) اعتبارسنجی امضای JWT (HS256 + issuer/audience)
+    W->>W: 1) اعتبارسنجی امضای JWT (ES256 از طریق JWKS + issuer/audience)
     W->>W: 2) Rate limit بر اساس user_id
     W->>W: 3) اعتبارسنجی شکل payload (مطابق مدل Engine)
     W->>S: 4) آیا account_id متعلق به همین user_id و فعال است؟
@@ -46,7 +46,7 @@ sequenceDiagram
 
 | # | Step | Detail |
 |---|------|--------|
-| 1 | **Authenticate** | Verifies HS256 JWT signature, expiry, UUID subject, `role`, exact Supabase `iss`, and `aud=authenticated`. The current implementation does not yet support asymmetric/JWKS signing keys. |
+| 1 | **Authenticate** | Verifies ES256 (P-256) JWT signatures against Supabase's `/auth/v1/.well-known/jwks.json`, including `kid` selection, expiry, optional `nbf`, UUID subject, `role`, exact Supabase `iss`, and `aud=authenticated`. Public verification keys are cached in-memory for five minutes and refreshed once when an unknown `kid` is seen. |
 | 2 | **Rate limit** | Per `user_id`, via KV. Production mode fails closed with HTTP 503 if `RATE_LIMIT_KV` is not bound. KV increments are best-effort under simultaneous requests; use a Durable Object/native rate-limit binding if strict atomic limits are required. |
 | 3 | **Validate shape** | Requires JSON, caps the request body at 16 KiB, requires an object payload, and validates operation-specific fields and finite positive decimal strings. |
 | 4 | **Authorize ownership** | Looks up `account_id` directly in `public.trading_accounts` via the Supabase REST API with the service-role key (read-only) and confirms it belongs to the JWT's `user_id`, `is_active = true`, and `liquidation_status = 'active'`. The client's claimed `user_id` is **always discarded** — the JWT subject wins. |
@@ -114,7 +114,7 @@ wrangler secret put SUPABASE_JWT_SECRET
 # از: Supabase Dashboard → Project Settings → API → JWT Settings → JWT Secret
 ```
 
-> ⚠️ `service_role` و `JWT Secret` کلیدهایی هستن که RLS رو دور می‌زنن یا هویت کاربر رو تأیید می‌کنن. هیچ‌وقت توی کد، گیت، یا لاگ ننویسشون.
+> ⚠️ فقط `service_role` و `ENGINE_WORKER_TOKEN` به‌عنوان secret در Worker تنظیم می‌شوند. اعتبارسنجی JWT با کلید عمومی JWKS انجام می‌شود؛ نیازی به قرار دادن JWT Secret در Worker نیست.
 
 ### ۴) اجرای محلی برای تست
 
@@ -178,7 +178,7 @@ curl -X POST https://<your-worker>.workers.dev/v1/order-intents \
 |---|---|---|
 | 🔴 بالا | **محدود کردن KV fallback حافظه‌ای** — الان اگر KV بایند نشه، rate-limit فقط داخل همون isolate کار می‌کنه و بین edge locations مختلف sync نیست. برای تولید، KV یا Durable Object رو الزامی کن (نه اختیاری). |
 | 🔴 بالا | **جلوگیری از replay روی request_id** — الان idempotency نهاییِ `request_id` رو خودِ موتور/Supabase تضمین می‌کنه، ولی خودِ Worker چک نمی‌کنه که یک JWT معتبرِ ربوده‌شده نتونه چند بار همون درخواست رو با request_id های جدید بفرسته. یک nonce-cache کوتاه‌مدت (KV، چند دقیقه TTL) روی ترکیب `user_id + request_id` اضافه کن. |
-| 🟠 متوسط | **مهاجرت از HS256 به JWKS/RS256** — Supabase به سمت کلیدهای نامتقارن (asymmetric signing keys) می‌ره؛ وقتی پروژه این قابلیت رو فعال کنه، بهتره Worker از `/auth/v1/.well-known/jwks.json` بخونه و امضا رو با JWKS چک کنه (چرخش کلید خودکارتر و امن‌تر از یک سکرت ثابت HS256 می‌شه). |
+| 🟠 متوسط | **پشتیبانی از کلیدهای signing آینده** — پروژه فعلی از ES256/P-256 استفاده می‌کند و Worker همین الگوریتم را با JWKS بررسی می‌کند. اگر الگوریتم/منحنی دیگری در آینده فعال شد، باید پشتیبانی و تست صریح آن اضافه شود. |
 | 🟠 متوسط | **قرار دادن Engine پشت Cloudflare Access یا mTLS** — الان تنها لایه‌ی محافظتیِ مسیر Worker→Engine یک هدر مخفی ثابته (`X-Worker-Token`). اگر این توکن لو بره، هرکسی که به `ENGINE_BASE_URL` دسترسی شبکه داشته باشه می‌تونه مستقیم به موتور بزنه. اضافه کردن mTLS یا Cloudflare Access Service Token یک لایه‌ی دفاعی مستقل اضافه می‌کنه. |
 | 🟠 متوسط | **چرخش دوره‌ای سکرت‌ها (`ENGINE_WORKER_TOKEN`, `SUPABASE_SERVICE_ROLE_KEY`)** — الان runbook مشخصی برای rotation نداریم؛ یک رویه‌ی زمان‌بندی‌شده (مثلاً هر ۹۰ روز) + امکان overlap دو توکن هم‌زمان در موتور تعریف کن تا rotation بدون downtime ممکن بشه. |
 | 🟡 پایین | **لاگ‌گیری و alerting ساخت‌یافته** — الان خطاها فقط در پاسخ HTTP برمی‌گردن. اتصال به Cloudflare Logpush یا یک سرویس observability (مثل Sentry/Logtail) برای دیدن الگوهای حمله (مثلاً یک user_id که مدام ۴۰۳ می‌گیره) کمک بزرگی به تشخیص زودهنگام می‌کنه. |
@@ -209,7 +209,7 @@ curl -X POST https://<your-worker>.workers.dev/v1/order-intents \
 - [ ] اگر پروژه از signing key نامتقارن استفاده می‌کند، پیاده‌سازی و تست JWKS؛ نسخه فعلی فقط HS256 را می‌پذیرد
 - [ ] ایجاد KV namespace واقعی و ثبت ID آن در Wrangler
 - [ ] جایگزینی مقادیر نمونه با Engine URL و Flutter Web Origin واقعی
-- [ ] تنظیم سه Secret در Cloudflare؛ هرگز در Git قرار نگیرند
+- [ ] تنظیم دو Secret در Cloudflare؛ هرگز در Git قرار نگیرند
 - [ ] تست سرتاسری با Engine مستقرشده و بررسی سفارش در Supabase/SQLite
 
 **محدودیت مهم:** تست‌های این مخزن شبیه‌سازی‌شده‌اند و Engine یا Supabase واقعی را فراخوانی نمی‌کنند. تا زمان استقرار Engine، تست end-to-end ممکن نیست. همچنین KV برای شمارش درخواست‌های هم‌زمان تضمین اتمیک نمی‌دهد؛ در صورت نیاز به سقف دقیق باید از Durable Object یا Rate Limiting binding استفاده شود.
