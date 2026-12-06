@@ -23,9 +23,9 @@
  *   - This worker NEVER touches deposits/withdrawals or any balance
  *     mutation. Only place_order / modify_order / cancel_order / close_order
  *     are accepted; everything else is rejected at validation time.
- *   - This worker never talks to SQLite or owns any trading state itself.
- *     It is a thin, stateless gateway. The Engine remains the sole
- *     trading-decision authority (see repo docs/PROJECT_ROADMAP.md).
+ *   - This worker never stores trading state or owns trading calculations.
+ *     Its only durable state is the per-user rate-limit counter in a dedicated
+ *     Durable Object. The Engine remains the sole trading-decision authority.
  */
 
 export interface Env {
