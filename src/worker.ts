@@ -46,8 +46,9 @@ const ALLOWED_SIDES = new Set(["buy", "sell"]);
 const ALLOWED_ORDER_TYPES = new Set(["market", "limit", "stop"]);
 const MODIFIABLE_FIELDS = ["size", "pending_price", "stop_loss", "take_profit"] as const;
 
+// Pydantic UUID accepts any version/variant; do not constrain version bits.
 const UUID_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const RATE_LIMIT_WINDOW_SECONDS = 10;
 const RATE_LIMIT_MAX_REQUESTS = 20; // per user, per window
@@ -117,15 +118,16 @@ function corsHeaders(request: Request, env: Env): HeadersInit {
   return headers;
 }
 
-/** A decimal string the Engine's Decimal parser will accept: finite, no NaN/Infinity tokens. */
-function isValidDecimalString(value: unknown): value is string {
-  if (typeof value !== "string" || value.trim() === "") return false;
-  if (!/^-?\d+(\.\d+)?$/.test(value.trim())) return false;
-  return true;
-}
-
+/** Positive finite decimal syntax accepted by Python Decimal, including exponents.
+ * Avoid JavaScript Number conversion: it loses precision and can underflow/overflow.
+ */
 function isPositiveDecimalString(value: unknown): value is string {
-  return isValidDecimalString(value) && Number.isFinite(Number(value)) && Number(value) > 0;
+  if (typeof value !== "string" || value.trim() === "") return false;
+  const normalized = value.trim();
+  const match = /^\\+?(?:(\\d+(?:\\.\\d*)?)|(\\.\\d+))(?:[eE][+-]?\\d+)?$/.exec(normalized);
+  if (!match) return false;
+  const mantissa = (match[1] ?? match[2] ?? "").replace(".", "");
+  return /[1-9]/.test(mantissa);
 }
 
 // ---------------------------------------------------------------------------
@@ -577,8 +579,18 @@ export default {
     //    the verified JWT subject always overrides any body-supplied user_id.
     //    Account ownership and tradability are validated authoritatively by Engine.
     const intent = dropUndefined({
-      ...body,
+      request_id: body.request_id,
       user_id: userId,
+      account_id: body.account_id,
+      operation: body.operation,
+      order_id: body.order_id,
+      symbol: body.symbol,
+      side: body.side,
+      order_type: body.order_type,
+      size: body.size,
+      pending_price: body.pending_price,
+      stop_loss: body.stop_loss,
+      take_profit: body.take_profit,
     });
 
     const engineResponse = await forwardToEngine(env, intent);
