@@ -68,7 +68,6 @@ const env = {
   ENGINE_BASE_URL: "https://engine.test.invalid",
   ENGINE_WORKER_TOKEN: "engine-worker-secret",
   SUPABASE_URL,
-  SUPABASE_SERVICE_ROLE_KEY: "service-role-test-key",
   ALLOWED_ORIGIN: "https://app.test.invalid",
 };
 
@@ -108,6 +107,9 @@ beforeEach(async () => {
         headers: { "content-type": "application/json" },
       });
     }
+    if (String(input) === `${env.ENGINE_BASE_URL}/internal/v1/order-intents`) {
+      return new Response(JSON.stringify({ state: "accepted_for_processing" }), { status: 202 });
+    }
     throw new Error("unexpected_network_request");
   }) as typeof fetch;
 });
@@ -142,8 +144,8 @@ test("rejects an Origin outside the exact allowlist", async () => {
 test("accepts a correctly signed Supabase ES256 JWT using the published JWKS", async () => {
   const token = await makeToken();
   const response = await worker.fetch(request(token), env);
-  assert.equal(response.status, 503); // Auth passed; the default mock intentionally has no account lookup.
-  assert.deepEqual(await response.json(), { error: "ownership_check_unavailable" });
+  assert.equal(response.status, 202);
+  assert.deepEqual(await response.json(), { state: "accepted_for_processing" });
 });
 
 test("rejects wrong JWT issuer and audience after signature verification", async () => {
@@ -181,46 +183,47 @@ test("rejects non-JSON content types and malformed operation payloads", async ()
   assert.equal(payloadResponse.status, 422);
 });
 
-test("checks account ownership and forwards only JWT-derived user identity", async () => {
+test("forwards the verified JWT subject and client account ID without querying trading tables", async () => {
   const token = await makeToken();
   const calls: Array<{ url: string; init?: RequestInit }> = [];
   const jwk = await publicJwkPromise;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
+    calls.push({ url, init });
     if (url === `${SUPABASE_URL}/auth/v1/.well-known/jwks.json`) {
       return new Response(JSON.stringify({ keys: [jwk] }), { status: 200 });
     }
-    calls.push({ url, init });
-    if (url.includes("/rest/v1/trading_accounts")) {
-      return new Response(JSON.stringify([{
-        id: ACCOUNT_ID, user_id: USER_ID, is_active: true, liquidation_status: "active",
-      }]), { status: 200, headers: { "content-type": "application/json" } });
+    if (url === `${env.ENGINE_BASE_URL}/internal/v1/order-intents`) {
+      return new Response(JSON.stringify({ state: "accepted_for_processing" }), { status: 202 });
     }
-    return new Response(JSON.stringify({ status: "accepted" }), { status: 202 });
+    throw new Error("unexpected_network_request");
   }) as typeof fetch;
 
-  const response = await worker.fetch(request(token, { ...validIntent, user_id: "99999999-9999-4999-8999-999999999999" }), env);
+  const response = await worker.fetch(request(token, {
+    ...validIntent,
+    user_id: "99999999-9999-4999-8999-999999999999",
+  }), env);
   assert.equal(response.status, 202);
   assert.equal(calls.length, 2);
+  assert.equal(calls.some((call) => call.url.includes("/rest/v1/")), false);
   const forwarded = JSON.parse(String(calls[1]?.init?.body));
   assert.equal(forwarded.user_id, USER_ID);
   assert.equal(forwarded.account_id, ACCOUNT_ID);
   assert.equal(new Headers(calls[1]?.init?.headers).get("x-worker-token"), "engine-worker-secret");
 });
 
-test("fails closed when the owned account is inactive", async () => {
+test("relays Engine authorization and account-state errors without a Supabase account lookup", async () => {
   const token = await makeToken();
   const jwk = await publicJwkPromise;
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     if (String(input) === `${SUPABASE_URL}/auth/v1/.well-known/jwks.json`) {
       return new Response(JSON.stringify({ keys: [jwk] }), { status: 200 });
     }
-    return new Response(JSON.stringify([{
-      id: ACCOUNT_ID, user_id: USER_ID, is_active: false, liquidation_status: "active",
-    }]), { status: 200 });
+    return new Response(JSON.stringify({ detail: "account_not_active" }), { status: 409 });
   }) as typeof fetch;
   const response = await worker.fetch(request(token), env);
   assert.equal(response.status, 409);
+  assert.deepEqual(await response.json(), { detail: "account_not_active" });
 });
 
 test("rejects a request body larger than 16 KiB", async () => {
