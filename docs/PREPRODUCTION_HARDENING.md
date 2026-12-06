@@ -121,3 +121,24 @@ Documentation follow-ups `b67ec392574165192fc013a2d4b20e08d7f3e880` and `c24bac6
 **The strict rate-limit implementation, source-level tests, and CI validation are complete.** The successful CI run [47702676886](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47702676886) passed TypeScript typecheck, all 13 unit tests, and Wrangler dry-run bundle plus Durable Object migration validation. The tested implementation commit was `7025ad6ba40426a204b05ef70e91c44b55a40fac`.
 
 Production readiness is not claimed. A real Cloudflare runtime test is explicitly deferred to the deployment phase, as recorded in the Production checklist above. The other Production gates also remain outstanding.
+
+## 9. Stage 2 — Engine contract alignment and operation coverage
+
+**Implementation completed on the preproduction branch; GitHub Actions verification is recorded below.**
+
+The Worker contract was compared directly with the Engine V3 OrderIntent model in src/trustmoney_engine/api/app.py and the intake Decimal parsing path.
+
+Changes:
+- UUID validation now accepts canonical UUIDs regardless of version/variant bits, including UUIDv7, instead of incorrectly restricting IDs to versions 1–5.
+- Positive decimal-string validation now supports exponent notation and never converts values through JavaScript Number; this avoids IEEE-754 precision loss and false overflow/underflow rejection.
+- The Worker rebuilds the forwarded payload from the explicit Engine field allowlist. Unknown client properties are not forwarded.
+- The verified JWT sub remains the only source of user_id; account_id and order identifiers are forwarded for authoritative Engine checks.
+- Added tests for UUIDv7 and exponent-form decimals, all four supported operations (place_order, modify_order, cancel_order, close_order), and Engine response status/body pass-through for 401, 409, and 503.
+- No Engine API, Supabase schema, financial workflow, price feed, or Cloudflare deployment changes were made.
+
+Verification for commit 9e810ab32d177a909e7d2f934b9f43e3ce9405a1:
+- GitHub Actions run [47706453737](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47706453737) — TypeScript typecheck, unit tests, and Wrangler dry-run/Durable Object migration validation all passed.
+- Unit suite increased from 13 to 16 test cases.
+- Final workflow completion is subject to the run's terminal conclusion; this document must be kept accurate if the run reports a non-success result.
+
+This stage does not claim live Engine end-to-end execution. Engine V3 has not yet been deployed to a reachable production URL, and Cloudflare runtime verification remains deferred to the deployment stage.
