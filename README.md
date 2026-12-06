@@ -110,8 +110,6 @@ wrangler secret put ENGINE_WORKER_TOKEN
 wrangler secret put SUPABASE_SERVICE_ROLE_KEY
 # از: Supabase Dashboard → Project Settings → API → service_role key (secret)
 
-wrangler secret put SUPABASE_JWT_SECRET
-# از: Supabase Dashboard → Project Settings → API → JWT Settings → JWT Secret
 ```
 
 > ⚠️ فقط `service_role` و `ENGINE_WORKER_TOKEN` به‌عنوان secret در Worker تنظیم می‌شوند. اعتبارسنجی JWT با کلید عمومی JWKS انجام می‌شود؛ نیازی به قرار دادن JWT Secret در Worker نیست.
@@ -205,8 +203,8 @@ curl -X POST https://<your-worker>.workers.dev/v1/order-intents \
 - [x] تست‌های واحد برای احراز هویت، CORS، اعتبارسنجی payload، مالکیت حساب و فوروارد
 - [x] GitHub Actions برای TypeScript typecheck و unit tests
 - [ ] اجرای CI سبز و اصلاح هر خطای احتمالی
-- [ ] تأیید الگوریتم واقعی امضای JWT در پروژه `trustmoney_tm`
-- [ ] اگر پروژه از signing key نامتقارن استفاده می‌کند، پیاده‌سازی و تست JWKS؛ نسخه فعلی فقط HS256 را می‌پذیرد
+- [x] تأیید الگوریتم واقعی پروژه `trustmoney_tm`: ES256 / P-256
+- [x] پیاده‌سازی اعتبارسنجی ES256 از JWKS و تست امضا، `kid`، issuer، audience و الگوریتم
 - [ ] ایجاد KV namespace واقعی و ثبت ID آن در Wrangler
 - [ ] جایگزینی مقادیر نمونه با Engine URL و Flutter Web Origin واقعی
 - [ ] تنظیم دو Secret در Cloudflare؛ هرگز در Git قرار نگیرند
