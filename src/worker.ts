@@ -34,7 +34,7 @@ export interface Env {
   SUPABASE_URL: string; // e.g. https://jjzrgbbobhpjjduegeal.supabase.co
   SUPABASE_SERVICE_ROLE_KEY: string; // secret; server-side only, bypasses RLS
   SUPABASE_JWT_SECRET: string; // secret; HS256 secret used to sign user access tokens
-  ALLOWED_ORIGIN?: string; // CORS origin for the Flutter web build, if any
+  ALLOWED_ORIGIN?: string; // Comma-separated exact origins; omit for native-only clients
   RATE_LIMIT_KV?: KVNamespace; // optional; falls back to in-memory if absent
 }
 
@@ -58,6 +58,7 @@ const UUID_RE =
 
 const RATE_LIMIT_WINDOW_SECONDS = 10;
 const RATE_LIMIT_MAX_REQUESTS = 20; // per user, per window
+const MAX_REQUEST_BODY_BYTES = 16 * 1024;
 
 // ---------------------------------------------------------------------------
 // Small helpers
@@ -73,15 +74,25 @@ function json(body: unknown, status: number, extraHeaders?: HeadersInit): Respon
   });
 }
 
-function corsHeaders(env: Env): HeadersInit {
-  const origin = env.ALLOWED_ORIGIN || "*";
-  return {
-    "access-control-allow-origin": origin,
-    "access-control-allow-methods": "POST, OPTIONS",
-    "access-control-allow-headers": "authorization, content-type",
-    "access-control-max-age": "600",
-    vary: "origin",
-  };
+function allowedOrigins(env: Env): Set<string> {
+  return new Set((env.ALLOWED_ORIGIN ?? "").split(",").map((origin) => origin.trim()).filter(Boolean));
+}
+
+function requestOriginAllowed(request: Request, env: Env): boolean {
+  const origin = request.headers.get("origin");
+  return origin === null || allowedOrigins(env).has(origin);
+}
+
+function corsHeaders(request: Request, env: Env): HeadersInit {
+  const origin = request.headers.get("origin");
+  const headers: Record<string, string> = { vary: "origin" };
+  if (origin !== null && allowedOrigins(env).has(origin)) {
+    headers["access-control-allow-origin"] = origin;
+    headers["access-control-allow-methods"] = "POST, OPTIONS";
+    headers["access-control-allow-headers"] = "authorization, content-type";
+    headers["access-control-max-age"] = "600";
+  }
+  return headers;
 }
 
 /** A decimal string the Engine's Decimal parser will accept: finite, no NaN/Infinity tokens. */
@@ -92,7 +103,7 @@ function isValidDecimalString(value: unknown): value is string {
 }
 
 function isPositiveDecimalString(value: unknown): value is string {
-  return isValidDecimalString(value) && Number(value) > 0;
+  return isValidDecimalString(value) && Number.isFinite(Number(value)) && Number(value) > 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -386,13 +397,17 @@ async function forwardToEngine(
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
+    if (!requestOriginAllowed(request, env)) {
+      return json({ error: "origin_not_allowed" }, 403, { vary: "origin" });
+    }
+
     if (request.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers: corsHeaders(env) });
+      return new Response(null, { status: 204, headers: corsHeaders(request, env) });
     }
 
     const url = new URL(request.url);
     if (url.pathname !== "/v1/order-intents" || request.method !== "POST") {
-      return json({ error: "not_found" }, 404, corsHeaders(env));
+      return json({ error: "not_found" }, 404, corsHeaders(request, env));
     }
 
     // 1) Authenticate: require a valid Supabase access token.
@@ -420,12 +435,28 @@ export default {
       return json({ error: "rate_limited" }, 429, corsHeaders(env));
     }
 
-    // 3) Parse + shape-validate the body.
+    // 3) Parse + shape-validate a bounded JSON object.
+    const contentType = request.headers.get("content-type") ?? "";
+    if (!/^application\\/json(?:\\s*;|\\s*$)/i.test(contentType)) {
+      return json({ error: "content_type_must_be_application_json" }, 415, corsHeaders(request, env));
+    }
+    const declaredLength = Number(request.headers.get("content-length") ?? "0");
+    if (declaredLength > MAX_REQUEST_BODY_BYTES) {
+      return json({ error: "request_body_too_large" }, 413, corsHeaders(request, env));
+    }
     let body: OrderIntentBody;
     try {
-      body = (await request.json()) as OrderIntentBody;
+      const rawBody = await request.text();
+      if (new TextEncoder().encode(rawBody).byteLength > MAX_REQUEST_BODY_BYTES) {
+        return json({ error: "request_body_too_large" }, 413, corsHeaders(request, env));
+      }
+      const parsed: unknown = JSON.parse(rawBody);
+      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return json({ error: "json_body_must_be_an_object" }, 400, corsHeaders(request, env));
+      }
+      body = parsed as OrderIntentBody;
     } catch {
-      return json({ error: "invalid_json_body" }, 400, corsHeaders(env));
+      return json({ error: "invalid_json_body" }, 400, corsHeaders(request, env));
     }
 
     const shapeError = validateOrderIntent(body);
