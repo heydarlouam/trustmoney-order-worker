@@ -136,7 +136,8 @@ function base64UrlToJson<T>(input: string): T {
 
 async function verifySupabaseJwt(
   token: string,
-  jwtSecret: string
+  jwtSecret: string,
+  supabaseUrl: string
 ): Promise<SupabaseJwtClaims> {
   const parts = token.split(".");
   if (parts.length !== 3) throw new Error("malformed_token");
@@ -172,8 +173,8 @@ async function verifySupabaseJwt(
   if (claims.role !== "authenticated") {
     throw new Error("wrong_role");
   }
-  const expectedIssuer = `${jwtSecret ? "" : ""}`; // issuer is validated by the request handler's project URL
-  void expectedIssuer;
+  const expectedIssuer = `${supabaseUrl.replace(/\/$/, "")}/auth/v1`;
+  if (claims.iss !== expectedIssuer) throw new Error("wrong_issuer");
   if (claims.aud !== "authenticated" && !(Array.isArray(claims.aud) && claims.aud.includes("authenticated"))) {
     throw new Error("wrong_audience");
   }
@@ -429,7 +430,7 @@ export default {
     }
     let claims: SupabaseJwtClaims;
     try {
-      claims = await verifySupabaseJwt(rawToken, env.SUPABASE_JWT_SECRET);
+      claims = await verifySupabaseJwt(rawToken, env.SUPABASE_JWT_SECRET, env.SUPABASE_URL);
     } catch {
       return json({ error: "invalid_or_expired_token" }, 401, corsHeaders(request, env));
     }
