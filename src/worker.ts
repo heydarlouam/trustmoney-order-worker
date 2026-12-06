@@ -35,7 +35,8 @@ export interface Env {
   SUPABASE_SERVICE_ROLE_KEY: string; // secret; server-side only, bypasses RLS
   SUPABASE_JWT_SECRET: string; // secret; HS256 secret used to sign user access tokens
   ALLOWED_ORIGIN?: string; // Comma-separated exact origins; omit for native-only clients
-  RATE_LIMIT_KV?: KVNamespace;\n  APP_ENV?: "development" | "production";
+  RATE_LIMIT_KV?: KVNamespace;
+  APP_ENV?: "development" | "production";
 }
 
 // ---------------------------------------------------------------------------
