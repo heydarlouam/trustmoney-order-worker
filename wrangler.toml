@@ -9,15 +9,15 @@ compatibility_date = "2024-09-01"
 [vars]
 ENGINE_BASE_URL   = "https://engine.internal.example.com"
 SUPABASE_URL      = "https://YOUR-PROJECT-REF.supabase.co"
-ALLOWED_ORIGIN    = "https://app.example.com"\nAPP_ENV           = "production"
+ALLOWED_ORIGIN    = "https://app.example.com"
+APP_ENV           = "production"
 
 # ---------------------------------------------------------------------------
 # Secrets — NEVER put real values here. Set them with:
 #
 #   wrangler secret put ENGINE_WORKER_TOKEN
 #   wrangler secret put SUPABASE_SERVICE_ROLE_KEY
-#   wrangler secret put SUPABASE_JWT_SECRET
-#
+# #
 # See README.md -> "راه‌اندازی" for exactly where each value comes from.
 # ---------------------------------------------------------------------------
 
