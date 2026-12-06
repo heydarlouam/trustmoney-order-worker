@@ -29,7 +29,7 @@ sequenceDiagram
 
 ### چرا این لایه لازمه؟
 
-موتور در کد خودش (`src/trustmoney_engine/api/app.py`) فقط یک کار را تضمین می‌کنه: اگر هدر `X-Worker-Token` درست باشه، payload رو می‌پذیره. موتور **خودش تشخیص نمی‌ده کاربرِ واقعیِ پشتِ درخواست کیست** و **خودش مالکیتِ `account_id` رو نسبت به `user_id` چک نمی‌کنه بدون اینکه جایی این کار انجام شده باشه**. اگر این احراز هویت و این چک مالکیت را حذف کنیم، هر کسی که توکن ورکر رو (که قرار است مخفی بماند) به دست بیاره می‌تونه به اسم هر کاربر دیگری سفارش ثبت کنه. پس این ورکر دقیقاً همین شکاف رو پر می‌کنه؛ موتور هم‌چنان تنها مرجعِ تصمیم‌گیریِ معاملاتی باقی می‌مونه.
+Worker کاربر نهایی را با JWT معتبر Supabase احراز هویت می‌کند و `user_id` را از claim امضاشده‌ی `sub` می‌سازد. Engine نیز پس از دریافت درخواست، تطابق هویت کاربر و حساب، مالکیت سفارش و وضعیت حساب را در مسیر authoritative خودش بررسی می‌کند. بنابراین Worker جایگزین کنترل‌های Engine نیست؛ فقط درگاه احراز هویت کاربر و انتقال OrderIntent است.
 
 ### این ورکر چیکار **نمی‌کنه** (عمدی)
 
@@ -43,7 +43,7 @@ sequenceDiagram
 
 | # | Step | Detail |
 |---|------|--------|
-| 1 | **Authenticate** | Verifies ES256 (P-256) JWT signatures against Supabase's `/auth/v1/.well-known/jwks.json`, including `kid` selection, expiry, optional `nbf`, UUID subject, `role`, exact Supabase `iss`, and `aud=authenticated`. Public verification keys are cached in-memory for five minutes and refreshed once when an unknown `kid` is seen. |
+| 1 | **Authenticate** | Verifies ES256 (P-256) JWT signatures against Supabase's `/auth/v1/.well-known/jwks.json`, including `kid` selection, expiry, optional `nbf`, UUID subject, `role`, exact Supabase `iss`, and `aud=authenticated`. Public verification keys are cached in-memory for five minutes and refreshed once when an unknown `kid` is seen. JWKS network requests have a four-second timeout; upstream JWKS failures return HTTP 503, while invalid tokens remain HTTP 401. |
 | 2 | **Rate limit** | Strict per-user fixed window: 20 requests per 10 seconds. A SQLite-backed Durable Object is selected by authenticated `user_id`; one atomic SQLite UPSERT enforces the limit across concurrent requests. Missing production binding fails closed with HTTP 503. |
 | 3 | **Validate shape** | Requires JSON, caps the request body at 16 KiB, requires an object payload, and validates operation-specific fields and finite positive decimal strings. |
 | 4 | **Derive identity** | Discards any client-supplied `user_id` and sets it from the verified JWT `sub`. Account ownership, account state, and order identity are validated by Engine; the Worker performs no trading-table lookup. |
@@ -156,7 +156,7 @@ curl -X POST https://<your-worker>.workers.dev/v1/order-intents \
   }'
 ```
 
-پاسخ‌های احتمالی: `202` (پذیرفته شد)، `401` (توکن نامعتبر)، `403` (مالک حساب نیست)، `409` (حساب فعال نیست)، `422` (شکل payload نادرست)، `429` (rate limit)، `502` (موتور در دسترس نیست).
+پاسخ‌های احتمالی: `202` (درخواست برای پردازش پذیرفته شد)، `401` (توکن نامعتبر یا منقضی)، `403` (Origin غیرمجاز)، `409` (تعارض یا وضعیت معاملاتی غیرمجاز از Engine)، `422` (شکل payload نادرست)، `429` (rate limit)، `502` (نتیجه ارتباط با Engine نامشخص)، `503` (سرویس JWKS یا Rate Limiter در دسترس نیست).
 
 ---
 
