@@ -202,7 +202,7 @@ curl -X POST https://<your-worker>.workers.dev/v1/order-intents \
 - [x] Fail-closed برای نبود KV در `APP_ENV=production`
 - [x] تست‌های واحد برای احراز هویت، CORS، اعتبارسنجی payload، مالکیت حساب و فوروارد
 - [x] GitHub Actions برای TypeScript typecheck و unit tests
-- [ ] اجرای CI سبز و اصلاح هر خطای احتمالی
+- [x] اجرای CI سبز و اصلاح هر خطای احتمالی
 - [x] تأیید الگوریتم واقعی پروژه `trustmoney_tm`: ES256 / P-256
 - [x] پیاده‌سازی اعتبارسنجی ES256 از JWKS و تست امضا، `kid`، issuer، audience و الگوریتم
 - [ ] ایجاد KV namespace واقعی و ثبت ID آن در Wrangler
