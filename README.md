@@ -16,16 +16,13 @@
 sequenceDiagram
     participant F as Flutter App
     participant W as Order Worker (Cloudflare)
-    participant S as Supabase (read-only lookup)
     participant E as Python Engine
 
     F->>W: POST /v1/order-intents  (Authorization: Bearer <Supabase JWT>)
     W->>W: 1) اعتبارسنجی امضای JWT (ES256 از طریق JWKS + issuer/audience)
     W->>W: 2) Rate limit بر اساس user_id
     W->>W: 3) اعتبارسنجی شکل payload (مطابق مدل Engine)
-    W->>S: 4) آیا account_id متعلق به همین user_id و فعال است؟
-    S-->>W: بله / خیر
-    W->>E: 5) فوروارد با هدر X-Worker-Token
+    W->>E: 4) فوروارد با user_id مشتق‌شده از JWT و هدر X-Worker-Token
     E-->>W: 202 Accepted / خطا
     W-->>F: همون پاسخ Engine
 ```
@@ -49,7 +46,7 @@ sequenceDiagram
 | 1 | **Authenticate** | Verifies ES256 (P-256) JWT signatures against Supabase's `/auth/v1/.well-known/jwks.json`, including `kid` selection, expiry, optional `nbf`, UUID subject, `role`, exact Supabase `iss`, and `aud=authenticated`. Public verification keys are cached in-memory for five minutes and refreshed once when an unknown `kid` is seen. |
 | 2 | **Rate limit** | Strict per-user fixed window: 20 requests per 10 seconds. A SQLite-backed Durable Object is selected by authenticated `user_id`; one atomic SQLite UPSERT enforces the limit across concurrent requests. Missing production binding fails closed with HTTP 503. |
 | 3 | **Validate shape** | Requires JSON, caps the request body at 16 KiB, requires an object payload, and validates operation-specific fields and finite positive decimal strings. |
-| 4 | **Authorize ownership** | Looks up `account_id` directly in `public.trading_accounts` via the Supabase REST API with the service-role key (read-only) and confirms it belongs to the JWT's `user_id`, `is_active = true`, and `liquidation_status = 'active'`. The client's claimed `user_id` is **always discarded** — the JWT subject wins. |
+| 4 | **Derive identity** | Discards any client-supplied `user_id` and sets it from the verified JWT `sub`. Account ownership, account state, and order identity are validated by Engine; the Worker performs no trading-table lookup. |
 | 5 | **Forward** | Sends the validated, server-rebuilt intent to `POST {ENGINE_BASE_URL}/internal/v1/order-intents` with the `X-Worker-Token` secret header, an 8s timeout, and relays the Engine's status/body verbatim. |
 
 Source of truth for the contract this worker mirrors: `src/trustmoney_engine/api/app.py` (`OrderIntent` model) in the Engine repository. **If that model changes, `src/worker.ts`'s validation must change with it** — there is no shared schema file between the two repos yet (see roadmap below).
@@ -75,7 +72,7 @@ trustmoney-order-worker/
 
 - Node.js نسخه ۲۲ (برای اجرای تست و CI)
 - یک اکانت Cloudflare با دسترسی Workers و Durable Objects
-- دسترسی به پروژه‌ی Supabase همین سیستم (`trustmoney_tm`)
+- آدرس عمومی پروژه Supabase برای دریافت JWKS؛ نیازی به Service Role نیست.
 - مقدار `worker_token` که در زمان راه‌اندازی موتور پایتون (پارامتر `worker_token` در `create_app(...)`) ست شده
 
 ---
@@ -96,7 +93,7 @@ npm install
 | متغیر | از کجا بیارم |
 |---|---|
 | `ENGINE_BASE_URL` | آدرسی که موتور پایتون پشتش دیپلوی شده (ترجیحاً پشت یک شبکه‌ی خصوصی/Cloudflare Tunnel، **نه** یک آدرس عمومی بدون محدودیت) |
-| `SUPABASE_URL` | Supabase Dashboard → Project Settings → API → **Project URL** |
+| `SUPABASE_URL` | Supabase Dashboard → Project Settings → API → **Project URL** (فقط برای JWKS عمومی) |
 | `ALLOWED_ORIGIN` | فهرست Originهای دقیق و مجاز، با کاما جداشده؛ برای اپ native می‌تواند خالی باشد. مقدار `*` پشتیبانی نمی‌شود. |
 
 ### ۳) ست کردن سکرت‌ها (هرگز داخل `wrangler.toml` یا گیت نرن)
@@ -107,12 +104,9 @@ wrangler login
 wrangler secret put ENGINE_WORKER_TOKEN
 # مقدار: همون worker_token که موتور پایتون با آن بالا آمده (env/secret خودِ موتور)
 
-wrangler secret put SUPABASE_SERVICE_ROLE_KEY
-# از: Supabase Dashboard → Project Settings → API → service_role key (secret)
-
 ```
 
-> ⚠️ فقط `service_role` و `ENGINE_WORKER_TOKEN` به‌عنوان secret در Worker تنظیم می‌شوند. اعتبارسنجی JWT با کلید عمومی JWKS انجام می‌شود؛ نیازی به قرار دادن JWT Secret در Worker نیست.
+> ⚠️ تنها Secret لازم در Worker، `ENGINE_WORKER_TOKEN` است. اعتبارسنجی JWT با کلید عمومی JWKS انجام می‌شود؛ نه JWT Secret لازم است و نه Supabase Service Role.
 
 ### ۴) اجرای محلی برای تست
 
@@ -169,7 +163,7 @@ curl -X POST https://<your-worker>.workers.dev/v1/order-intents \
 ## نکات امنیتی مهمی که الان رعایت شده
 
 - ✅ `user_id` هیچ‌وقت از بدنه‌ی کلاینت خونده نمی‌شه — فقط از `sub` داخل JWT.
-- ✅ مالکیت `account_id` قبل از فوروارد، مستقل و سمت سرور چک می‌شه (نه صرفاً اعتماد به کلاینت).
+- ✅ `user_id` فقط از JWT معتبر استخراج می‌شود؛ مالکیت حساب و وضعیت معاملاتی را Engine بررسی می‌کند.
 - ✅ اعتبارسنجیِ decimal (رد کردن `NaN`/`Infinity`/مقادیر منفی) دقیقاً هم‌تراز با موتور.
 - ✅ تایم‌اوت صریح (۸ ثانیه) روی فراخوانی موتور تا یک Engine کند کل ورکر رو قفل نکنه.
 - ✅ سکرت‌ها هیچ‌جا در کد یا کانفیگ غیرمحرمانه قرار ندارن.
@@ -182,7 +176,7 @@ curl -X POST https://<your-worker>.workers.dev/v1/order-intents \
 |---|---|---|
 
 | 🔴 بالا | تنظیمات واقعی Cloudflare | تنظیم مقادیر واقعی `ENGINE_BASE_URL`، `SUPABASE_URL` و `ALLOWED_ORIGIN` هنوز انجام نشده است. Durable Object namespace از طریق Wrangler migration تعریف شده و در Deploy ساخته می‌شود. |
-| 🔴 بالا | تنظیم Secretهای Production | دو Secret با نام‌های `ENGINE_WORKER_TOKEN` و `SUPABASE_SERVICE_ROLE_KEY` باید مستقیماً در Cloudflare تنظیم شوند؛ هیچ مقداری نباید در Git قرار بگیرد. |
+| 🔴 بالا | تنظیم Secretهای Production | `ENGINE_WORKER_TOKEN` باید مستقیماً در Cloudflare تنظیم شود؛ هیچ مقداری نباید در Git قرار بگیرد. |
 | 🔴 بالا | تست End-to-End | پس از استقرار Engine V3 و پیکربندی Worker باید ثبت/ویرایش/لغو/بستن سفارش با حساب واقعی آزمایشی بررسی شود. |
 | 🟠 متوسط | محافظت مستقل مسیر Worker به Engine | بررسی Cloudflare Access یا mTLS برای افزودن لایه‌ای مستقل در کنار `X-Worker-Token`. |
 | 🟠 متوسط | Runbook چرخش Secretها | روش امن rotation برای `ENGINE_WORKER_TOKEN` و `SUPABASE_SERVICE_ROLE_KEY` باید تعریف و تمرین شود. |
@@ -211,14 +205,14 @@ curl -X POST https://<your-worker>.workers.dev/v1/order-intents \
 - [x] Fail-closed برای نبود Durable Object binding در `APP_ENV=production`
 - [x] Rate Limit اتمیک ۲۰ درخواست در پنجره ثابت ۱۰ ثانیه با Durable Object و SQLite UPSERT
 - [x] تست‌های هم‌زمانی، مرز پنجره و جداسازی کاربران برای Rate Limiter
-- [x] تست‌های واحد برای احراز هویت، CORS، اعتبارسنجی payload، مالکیت حساب و فوروارد
+- [x] تست‌های واحد برای احراز هویت، CORS، اعتبارسنجی payload، استخراج هویت از JWT و فوروارد بدون دسترسی به جدول‌های معاملاتی
 - [x] GitHub Actions برای TypeScript typecheck و unit tests
 - [x] اجرای CI سبز و اصلاح هر خطای احتمالی
 - [x] تأیید الگوریتم واقعی پروژه `trustmoney_tm`: ES256 / P-256
 - [x] پیاده‌سازی اعتبارسنجی ES256 از JWKS و تست امضا، `kid`، issuer، audience و الگوریتم
 - [x] تعریف SQLite-backed Durable Object و migration در Wrangler؛ ساخت namespace هنگام Deploy
 - [ ] جایگزینی مقادیر نمونه با Engine URL و Flutter Web Origin واقعی
-- [ ] تنظیم دو Secret در Cloudflare؛ هرگز در Git قرار نگیرند
+- [ ] تنظیم `ENGINE_WORKER_TOKEN` در Cloudflare؛ هرگز در Git قرار نگیرد
 - [ ] **هنگام Deploy:** تست زنده Durable Object در Cloudflare؛ ارسال درخواست‌های هم‌زمان (۲۰ مجاز و درخواست ۲۱ رد شود)، بررسی شروع پنجره جدید و استقلال شمارنده کاربران. این تست عمداً تا مرحله Deploy به تعویق افتاده و برای اجرای آن اکنون Deploy نمی‌کنیم.
 - [ ] تست سرتاسری با Engine مستقرشده و بررسی سفارش در Supabase/SQLite
 
