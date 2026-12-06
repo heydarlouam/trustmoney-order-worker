@@ -141,7 +141,7 @@ test("rejects non-ES256 algorithms and unknown signing key IDs", async () => {
 test("rejects a tampered ES256 signature", async () => {
   const token = await makeToken();
   const parts = token.split(".");
-  parts[2] = `${parts[2]!.slice(0, -1)}A`;
+  parts[2] = `${parts[2]![0] === "A" ? "B" : "A"}${parts[2]!.slice(1)}`;
   assert.equal((await worker.fetch(request(parts.join(".")), env)).status, 401);
 });
 
