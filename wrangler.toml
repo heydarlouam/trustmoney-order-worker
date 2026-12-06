@@ -9,7 +9,7 @@ compatibility_date = "2024-09-01"
 [vars]
 ENGINE_BASE_URL   = "https://engine.internal.example.com"
 SUPABASE_URL      = "https://YOUR-PROJECT-REF.supabase.co"
-ALLOWED_ORIGIN    = "https://app.example.com"
+ALLOWED_ORIGIN    = "https://app.example.com"\nAPP_ENV           = "production"
 
 # ---------------------------------------------------------------------------
 # Secrets — NEVER put real values here. Set them with:
