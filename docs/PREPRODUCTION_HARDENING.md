@@ -169,5 +169,16 @@ This stage does not claim live Engine end-to-end execution. Engine V3 has not ye
 - Invalid, expired, malformed, wrongly signed, or unknown-key JWTs continue to return HTTP 401 when JWKS retrieval itself succeeds.
 - Added deterministic tests for JWKS HTTP failure, JWKS timeout, malformed key entries, unusable published signing-key material, and invalid-token classification.
 - Corrected README's account-ownership explanation and documented actual status semantics.
-- Lockfile audit: this repository has no committed npm lockfile. CI therefore remains on `npm install`; switching to `npm ci` without a committed lockfile would fail. A lockfile must be generated and reviewed in a Node 22 environment before making installation reproducible.
+- Dependency reproducibility was addressed in Stage 5: a Node 22/npm 10 lockfile is committed as `package-lock.json`, and CI now uses `npm ci`.
 - Production URL/secrets, Cloudflare runtime checks, Engine end-to-end tests, network access hardening, observability and secret rotation remain deployment/operations gates; they are not claimed complete in this stage.
+
+
+## 12. Stage 5 — Reproducible Node dependency installation
+
+- Generated and committed `package-lock.json` using the repository's Node 22 CI environment: Node.js `22.23.5`, npm `10.9.9`.
+- The lockfile uses npm lockfile format version 3 and records exact resolved package versions, registry URLs, and integrity hashes for the dependency tree.
+- The lockfile was generated with `npm install --package-lock-only --ignore-scripts --no-audit --no-fund`; this resolves the dependency tree without running package install scripts.
+- Updated the main CI workflow to use `npm ci`, so CI installs only the committed dependency graph and fails if `package.json` and `package-lock.json` drift.
+- Removed the temporary one-time lockfile-generation workflow after successful generation. The permanent CI workflow retains read-only repository permissions.
+- CI verification of the committed lockfile, `npm ci`, TypeScript, unit tests, Wrangler dry-run, and Durable Object migration validation is required before marking this stage complete.
+- No application source, Engine contract, Supabase schema, Cloudflare production configuration, or deployment behavior was changed in this stage.
