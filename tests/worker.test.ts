@@ -339,3 +339,52 @@ test("fails closed in production when the Durable Object binding is absent", asy
   assert.equal(response.status, 503);
   assert.deepEqual(await response.json(), { error: "rate_limit_unavailable" });
 });
+
+
+test("does not retry ambiguous Engine timeouts and returns the original request_id", async () => {
+  const token = await makeToken();
+  const jwk = await publicJwkPromise;
+  let engineCalls = 0;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    if (String(input) === `${SUPABASE_URL}/auth/v1/.well-known/jwks.json`) {
+      return new Response(JSON.stringify({ keys: [jwk] }), { status: 200 });
+    }
+    engineCalls += 1;
+    const error = new Error("The operation was aborted");
+    error.name = "AbortError";
+    throw error;
+  }) as typeof fetch;
+
+  const response = await worker.fetch(request(token), env);
+  assert.equal(response.status, 502);
+  assert.deepEqual(await response.json(), {
+    error: "engine_timeout_outcome_unknown",
+    request_id: REQUEST_ID,
+    outcome: "unknown",
+    retry_with_same_request_id: true,
+  });
+  assert.equal(engineCalls, 1);
+});
+
+test("does not retry Engine transport failures and marks acceptance as unknown", async () => {
+  const token = await makeToken();
+  const jwk = await publicJwkPromise;
+  let engineCalls = 0;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    if (String(input) === `${SUPABASE_URL}/auth/v1/.well-known/jwks.json`) {
+      return new Response(JSON.stringify({ keys: [jwk] }), { status: 200 });
+    }
+    engineCalls += 1;
+    throw new TypeError("fetch failed");
+  }) as typeof fetch;
+
+  const response = await worker.fetch(request(token), env);
+  assert.equal(response.status, 502);
+  assert.deepEqual(await response.json(), {
+    error: "engine_unreachable_outcome_unknown",
+    request_id: REQUEST_ID,
+    outcome: "unknown",
+    retry_with_same_request_id: true,
+  });
+  assert.equal(engineCalls, 1);
+});
