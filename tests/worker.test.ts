@@ -128,3 +128,18 @@ test("fails closed when the owned account is inactive", async () => {
   const response = await worker.fetch(request(token), env);
   assert.equal(response.status, 409);
 });
+
+test("rejects a request body larger than 16 KiB", async () => {
+  const token = await makeToken();
+  const oversized = { ...validIntent, padding: "x".repeat(17 * 1024) };
+  const response = await worker.fetch(request(token, oversized), env);
+  assert.equal(response.status, 413);
+});
+
+test("fails closed in production when the shared rate-limit KV is absent", async () => {
+  const token = await makeToken();
+  const productionEnv = { ...env, APP_ENV: "production" as const };
+  const response = await worker.fetch(request(token), productionEnv);
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "rate_limit_unavailable" });
+});
