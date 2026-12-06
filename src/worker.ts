@@ -261,6 +261,9 @@ async function fetchOwnedActiveAccount(
 const memoryBuckets = new Map<string, { count: number; resetAt: number }>();
 
 async function isRateLimited(env: Env, userId: string): Promise<boolean> {
+  if (env.APP_ENV === "production" && !env.RATE_LIMIT_KV) {
+    throw new Error("production_rate_limit_store_missing");
+  }
   const windowKey = Math.floor(Date.now() / (RATE_LIMIT_WINDOW_SECONDS * 1000));
   const key = `rl:${userId}:${windowKey}`;
 
