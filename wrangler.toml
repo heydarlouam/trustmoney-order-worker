@@ -16,7 +16,6 @@ APP_ENV           = "production"
 # Secrets — NEVER put real values here. Set them with:
 #
 #   wrangler secret put ENGINE_WORKER_TOKEN
-#   wrangler secret put SUPABASE_SERVICE_ROLE_KEY
 #
 # See README.md -> "راه‌اندازی" for exactly where each value comes from.
 # ---------------------------------------------------------------------------
