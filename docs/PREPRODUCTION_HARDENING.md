@@ -95,7 +95,26 @@ The only Worker secret required for this gateway must be set directly in Cloudfl
 - No Cloudflare deployment, production configuration change, PR merge, or change to `main` was performed.
 - Keep PR #1 as Draft until the remaining Production gates are resolved and reviewed.
 
-## 7. Completion decision
+## 7. Stage 1 — Worker/Engine responsibility boundary
+
+**Completed on the preproduction branch.**
+
+- Removed the Worker-side Supabase REST lookup of `trading_accounts`.
+- Removed `SUPABASE_SERVICE_ROLE_KEY` from the Worker environment type, local secret template, Wrangler instructions, and deployment documentation.
+- Kept `SUPABASE_URL` only for retrieving public JWKS verification keys.
+- The Worker overwrites any client-provided `user_id` with the verified JWT `sub`; the request's `account_id` is forwarded unchanged.
+- Engine remains authoritative: it bootstraps account state for the supplied user identity, checks the account identity against `account_id`, checks account eligibility for new orders, and verifies order/user/account identity for order mutations.
+- Added/updated tests proving the JWT identity wins, no Supabase REST trading-table request is made, and Engine authorization/account-state responses are passed through.
+- Updated README, local configuration template, Wrangler comments, this report, and PR #1 description.
+
+Verification for code commit `0ffe2bbec4208fa852c5b158cf068a260c0d6905`:
+- GitHub Actions run [47704631522](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47704631522): passed.
+- GitHub Actions run [47704637492](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47704637492): passed.
+- TypeScript typecheck, 13 unit tests, and Wrangler dry-run/migration validation all passed.
+
+The documentation-only commit `b67ec392574165192fc013a2d4b20e08d7f3e880` also passed CI in run [47704670440](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47704670440).
+
+## 8. Overall completion decision
 
 **The strict rate-limit implementation, source-level tests, and CI validation are complete.** The successful CI run [47702676886](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47702676886) passed TypeScript typecheck, all 13 unit tests, and Wrangler dry-run bundle plus Durable Object migration validation. The tested implementation commit was `7025ad6ba40426a204b05ef70e91c44b55a40fac`.
 
