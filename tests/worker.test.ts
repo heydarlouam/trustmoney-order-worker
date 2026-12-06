@@ -388,3 +388,37 @@ test("does not retry Engine transport failures and marks acceptance as unknown",
   });
   assert.equal(engineCalls, 1);
 });
+
+
+test("returns 503 when the Supabase JWKS endpoint is unavailable", async () => {
+  const token = await makeToken();
+  globalThis.fetch = (async () => new Response("unavailable", { status: 503 })) as typeof fetch;
+  const response = await worker.fetch(request(token), env);
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "authentication_service_unavailable" });
+});
+
+test("returns 503 when the Supabase JWKS request times out", async () => {
+  const token = await makeToken();
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    return await new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => {
+        const error = new Error("The operation was aborted");
+        error.name = "AbortError";
+        reject(error);
+      }, { once: true });
+    });
+  }) as typeof fetch;
+  const response = await worker.fetch(request(token), env);
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "authentication_service_unavailable" });
+});
+
+test("keeps invalid JWTs as 401 when JWKS retrieval succeeds", async () => {
+  const token = await makeToken({ exp: Math.floor(Date.now() / 1000) - 10 });
+  const jwk = await publicJwkPromise;
+  globalThis.fetch = (async () => new Response(JSON.stringify({ keys: [jwk] }), { status: 200 })) as typeof fetch;
+  const response = await worker.fetch(request(token), env);
+  assert.equal(response.status, 401);
+  assert.deepEqual(await response.json(), { error: "invalid_or_expired_token" });
+});
