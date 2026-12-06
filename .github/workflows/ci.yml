@@ -2,9 +2,9 @@ name: Order Worker CI
 
 on:
   push:
-    branches: [main, preproduction-hardening]
+    branches: [main, preproduction-hardening, operational-security-hardening]
   pull_request:
-    branches: [main]
+    branches: [main, preproduction-hardening]
 
 permissions:
   contents: read
