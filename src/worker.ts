@@ -487,9 +487,17 @@ async function forwardToEngine(
     });
   } catch (err) {
     const timedOut = err instanceof Error && err.name === "AbortError";
+    // A rejected/aborted fetch does not prove that Engine failed to accept
+    // the intent: the request may have reached Engine before the connection
+    // was interrupted. Never retry this POST automatically. The caller may
+    // retry only with the same request_id and identical payload; Engine's
+    // durable request receipt makes that retry idempotent.
     return json(
       {
-        error: timedOut ? "engine_timeout" : "engine_unreachable",
+        error: timedOut ? "engine_timeout_outcome_unknown" : "engine_unreachable_outcome_unknown",
+        request_id: intent.request_id,
+        outcome: "unknown",
+        retry_with_same_request_id: true,
       },
       502
     );
