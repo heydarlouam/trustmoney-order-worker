@@ -1,10 +1,10 @@
 # Order Worker — Pre-production Hardening Report
 
 **Repository:** `heydarlouam/trustmoney-order-worker`  
-**Branch:** `preproduction-hardening`  
-**Pull request:** [#1 — Pre-production hardening for TrustMoney Order Worker](https://github.com/heydarlouam/trustmoney-order-worker/pull/1)  
-**Scope:** Gateway hardening and strict per-user rate limiting  
-**Deployment status:** Not deployed; PR remains Draft and unmerged.
+**Branch:** `operational-security-hardening` (stacked on `preproduction-hardening`)  
+**Pull requests:** [#1 — Pre-production hardening](https://github.com/heydarlouam/trustmoney-order-worker/pull/1); [#2 — Operational and security hardening](https://github.com/heydarlouam/trustmoney-order-worker/pull/2)  
+**Scope:** Order gateway hardening, Engine contract alignment, ambiguous-outcome handling, JWKS availability, and strict per-user rate limiting  
+**Deployment status:** Not deployed; PR #2 remains Draft and unmerged.
 
 ## 1. Scope and architecture
 
