@@ -139,6 +139,6 @@ Changes:
 Verification for commit 9e810ab32d177a909e7d2f934b9f43e3ce9405a1:
 - GitHub Actions run [47706453737](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47706453737) — TypeScript typecheck, unit tests, and Wrangler dry-run/Durable Object migration validation all passed.
 - Unit suite increased from 13 to 16 test cases.
-- Final workflow completion is subject to the run's terminal conclusion; this document must be kept accurate if the run reports a non-success result.
+- The workflow completed with conclusion success.
 
 This stage does not claim live Engine end-to-end execution. Engine V3 has not yet been deployed to a reachable production URL, and Cloudflare runtime verification remains deferred to the deployment stage.
