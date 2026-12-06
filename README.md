@@ -74,7 +74,7 @@ trustmoney-order-worker/
 ## پیش‌نیازها
 
 - Node.js نسخه ۲۲ (برای اجرای تست و CI)
-- یک اکانت Cloudflare (برای Workers + در صورت نیاز KV)
+- یک اکانت Cloudflare با دسترسی Workers و Durable Objects
 - دسترسی به پروژه‌ی Supabase همین سیستم (`trustmoney_tm`)
 - مقدار `worker_token` که در زمان راه‌اندازی موتور پایتون (پارامتر `worker_token` در `create_app(...)`) ست شده
 
@@ -208,7 +208,9 @@ curl -X POST https://<your-worker>.workers.dev/v1/order-intents \
 - [x] محدودیت اندازه بدنه به 16 KiB و الزام `application/json`
 - [x] اعتبارسنجی JWT شامل امضا، انقضا، subject، issuer و audience
 - [x] ردکردن مقادیر Decimal غیرمتناهی یا غیرمثبت
-- [x] Fail-closed برای نبود Durable Object binding در `APP_ENV=production`\n- [x] Rate Limit اتمیک ۲۰ درخواست در پنجره ثابت ۱۰ ثانیه با Durable Object و SQLite UPSERT\n- [x] تست‌های هم‌زمانی، مرز پنجره و جداسازی کاربران برای Rate Limiter
+- [x] Fail-closed برای نبود Durable Object binding در `APP_ENV=production`
+- [x] Rate Limit اتمیک ۲۰ درخواست در پنجره ثابت ۱۰ ثانیه با Durable Object و SQLite UPSERT
+- [x] تست‌های هم‌زمانی، مرز پنجره و جداسازی کاربران برای Rate Limiter
 - [x] تست‌های واحد برای احراز هویت، CORS، اعتبارسنجی payload، مالکیت حساب و فوروارد
 - [x] GitHub Actions برای TypeScript typecheck و unit tests
 - [x] اجرای CI سبز و اصلاح هر خطای احتمالی
