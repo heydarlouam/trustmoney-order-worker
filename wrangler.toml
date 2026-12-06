@@ -21,8 +21,11 @@ APP_ENV           = "production"
 # See README.md -> "راه‌اندازی" for exactly where each value comes from.
 # ---------------------------------------------------------------------------
 
-# Shared rate-limit store is mandatory when APP_ENV = "production".
-# Without this binding, the worker returns HTTP 503 (fail closed).
-# [[kv_namespaces]]
-# binding = "RATE_LIMIT_KV"
-# id = "<create with: wrangler kv:namespace create RATE_LIMIT_KV>"
+# SQLite-backed Durable Object for strict per-user rate limiting.
+[[durable_objects.bindings]]
+name = "RATE_LIMITER"
+class_name = "UserRateLimiter"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["UserRateLimiter"]
