@@ -213,6 +213,8 @@ async function fetchSupabaseJwks(supabaseUrl: string, forceRefresh = false): Pro
   if (!payload || !Array.isArray(payload.keys)) throw new JwksUnavailableError();
 
   const keys = payload.keys.filter((key) =>
+    key !== null &&
+    typeof key === "object" &&
     key.kty === "EC" &&
     key.crv === "P-256" &&
     key.alg === "ES256" &&
@@ -238,13 +240,19 @@ async function findVerificationKey(supabaseUrl: string, kid: string): Promise<Cr
   }
   if (!jwk) throw new Error("unknown_signing_key");
 
-  return crypto.subtle.importKey(
-    "jwk",
-    jwk as JsonWebKey,
-    { name: "ECDSA", namedCurve: "P-256" },
-    false,
-    ["verify"]
-  );
+  try {
+    return await crypto.subtle.importKey(
+      "jwk",
+      jwk as JsonWebKey,
+      { name: "ECDSA", namedCurve: "P-256" },
+      false,
+      ["verify"]
+    );
+  } catch {
+    // A selected but unusable published key is an upstream JWKS failure,
+    // not evidence that the caller supplied an invalid JWT.
+    throw new JwksUnavailableError();
+  }
 }
 
 async function verifySupabaseJwt(token: string, supabaseUrl: string): Promise<SupabaseJwtClaims> {
