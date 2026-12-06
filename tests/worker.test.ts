@@ -204,12 +204,13 @@ test("forwards the verified JWT subject and client account ID without querying t
     user_id: "99999999-9999-4999-8999-999999999999",
   }), env);
   assert.equal(response.status, 202);
-  assert.equal(calls.length, 2);
+  const engineCalls = calls.filter((call) => call.url === `${env.ENGINE_BASE_URL}/internal/v1/order-intents`);
+  assert.equal(engineCalls.length, 1);
   assert.equal(calls.some((call) => call.url.includes("/rest/v1/")), false);
-  const forwarded = JSON.parse(String(calls[1]?.init?.body));
+  const forwarded = JSON.parse(String(engineCalls[0]?.init?.body));
   assert.equal(forwarded.user_id, USER_ID);
   assert.equal(forwarded.account_id, ACCOUNT_ID);
-  assert.equal(new Headers(calls[1]?.init?.headers).get("x-worker-token"), "engine-worker-secret");
+  assert.equal(new Headers(engineCalls[0]?.init?.headers).get("x-worker-token"), "engine-worker-secret");
 });
 
 test("relays Engine authorization and account-state errors without a Supabase account lookup", async () => {
