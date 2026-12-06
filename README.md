@@ -1,0 +1,192 @@
+# TrustMoney Order Worker
+
+> گیتوی لبه‌ی شبکه (edge gateway) بین اپ فلاتر و **TrustMoney Engine** — روی Cloudflare Workers.
+
+[![Runtime](https://img.shields.io/badge/runtime-Cloudflare%20Workers-f38020?logo=cloudflare&logoColor=white)](https://workers.cloudflare.com/)
+[![Language](https://img.shields.io/badge/language-TypeScript-3178c6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Status](https://img.shields.io/badge/status-pre--production-yellow)]()
+
+---
+
+## این سیستم چیکار می‌کنه؟
+
+این یک **Cloudflare Worker** است که بین کلاینت **Flutter** و **موتور پایتون (TrustMoney Engine)** قرار می‌گیره. فلاتر هیچ‌وقت مستقیم به موتور وصل نمی‌شه؛ هر درخواست ثبت/ویرایش/لغو/بستنِ سفارش باید از این ورکر رد بشه.
+
+```mermaid
+sequenceDiagram
+    participant F as Flutter App
+    participant W as Order Worker (Cloudflare)
+    participant S as Supabase (read-only lookup)
+    participant E as Python Engine
+
+    F->>W: POST /v1/order-intents  (Authorization: Bearer <Supabase JWT>)
+    W->>W: 1) اعتبارسنجی امضای JWT (HS256)
+    W->>W: 2) Rate limit بر اساس user_id
+    W->>W: 3) اعتبارسنجی شکل payload (مطابق مدل Engine)
+    W->>S: 4) آیا account_id متعلق به همین user_id و فعال است؟
+    S-->>W: بله / خیر
+    W->>E: 5) فوروارد با هدر X-Worker-Token
+    E-->>W: 202 Accepted / خطا
+    W-->>F: همون پاسخ Engine
+```
+
+### چرا این لایه لازمه؟
+
+موتور در کد خودش (`src/trustmoney_engine/api/app.py`) فقط یک کار را تضمین می‌کنه: اگر هدر `X-Worker-Token` درست باشه، payload رو می‌پذیره. موتور **خودش تشخیص نمی‌ده کاربرِ واقعیِ پشتِ درخواست کیست** و **خودش مالکیتِ `account_id` رو نسبت به `user_id` چک نمی‌کنه بدون اینکه جایی این کار انجام شده باشه**. اگر این احراز هویت و این چک مالکیت را حذف کنیم، هر کسی که توکن ورکر رو (که قرار است مخفی بماند) به دست بیاره می‌تونه به اسم هر کاربر دیگری سفارش ثبت کنه. پس این ورکر دقیقاً همین شکاف رو پر می‌کنه؛ موتور هم‌چنان تنها مرجعِ تصمیم‌گیریِ معاملاتی باقی می‌مونه.
+
+### این ورکر چیکار **نمی‌کنه** (عمدی)
+
+- هیچ درخواست **deposit / withdraw** رو قبول نمی‌کنه — طبق معماریِ خودِ پروژه (`docs/`), واریز و برداشت فقط باید از مسیر Supabase مستقیم انجام بشه، نه از این Worker.
+- هیچ داده‌ای را خودش ذخیره نمی‌کنه؛ کاملاً stateless هست (به‌جز شمارنده‌ی rate-limit).
+- به SQLite یا منطق معاملاتی دسترسی نداره؛ فقط یک gateway اعتبارسنج و فورواردکننده‌ست.
+
+---
+
+## What it actually does (technical summary)
+
+| # | Step | Detail |
+|---|------|--------|
+| 1 | **Authenticate** | Verifies the Supabase access-token JWT locally with HS256 (`crypto.subtle`), no extra network round-trip. Rejects expired, mis-signed, wrong-`alg`, or non-`authenticated`-role tokens. |
+| 2 | **Rate limit** | Per `user_id`, via Cloudflare KV if bound, else an in-memory per-isolate fallback (best-effort only — bind KV for production). |
+| 3 | **Validate shape** | Re-implements `OrderIntent.validate_operation_shape` from the Engine's Pydantic model byte-for-byte: allowed `operation`/`side`/`order_type` enums, required fields per operation, and strict decimal-string checks (no `NaN`/`Infinity`, must be positive). |
+| 4 | **Authorize ownership** | Looks up `account_id` directly in `public.trading_accounts` via the Supabase REST API with the service-role key (read-only) and confirms it belongs to the JWT's `user_id`, `is_active = true`, and `liquidation_status = 'active'`. The client's claimed `user_id` is **always discarded** — the JWT subject wins. |
+| 5 | **Forward** | Sends the validated, server-rebuilt intent to `POST {ENGINE_BASE_URL}/internal/v1/order-intents` with the `X-Worker-Token` secret header, an 8s timeout, and relays the Engine's status/body verbatim. |
+
+Source of truth for the contract this worker mirrors: `src/trustmoney_engine/api/app.py` (`OrderIntent` model) in the Engine repository. **If that model changes, `src/worker.ts`'s validation must change with it** — there is no shared schema file between the two repos yet (see roadmap below).
+
+---
+
+## ساختار پروژه
+
+```
+trustmoney-order-worker/
+├── src/
+│   └── worker.ts        # کل منطق ورکر (تک‌فایلی و خودکفا)
+├── wrangler.toml         # تنظیمات دیپلوی و متغیرهای غیرمحرمانه
+├── package.json
+├── tsconfig.json
+├── .dev.vars.example     # قالب سکرت‌ها برای اجرای محلی
+└── README.md
+```
+
+---
+
+## پیش‌نیازها
+
+- Node.js نسخه ۱۸ یا بالاتر
+- یک اکانت Cloudflare (برای Workers + در صورت نیاز KV)
+- دسترسی به پروژه‌ی Supabase همین سیستم (`trustmoney_tm`)
+- مقدار `worker_token` که در زمان راه‌اندازی موتور پایتون (پارامتر `worker_token` در `create_app(...)`) ست شده
+
+---
+
+## راه‌اندازی — مرحله‌به‌مرحله
+
+### ۱) نصب وابستگی‌ها
+
+```bash
+cd trustmoney-order-worker
+npm install
+```
+
+### ۲) مقداردهی متغیرهای غیرمحرمانه (`wrangler.toml`)
+
+فایل `wrangler.toml` رو باز کن و این سه مقدار رو با مقادیر واقعی خودت جایگزین کن:
+
+| متغیر | از کجا بیارم |
+|---|---|
+| `ENGINE_BASE_URL` | آدرسی که موتور پایتون پشتش دیپلوی شده (ترجیحاً پشت یک شبکه‌ی خصوصی/Cloudflare Tunnel، **نه** یک آدرس عمومی بدون محدودیت) |
+| `SUPABASE_URL` | Supabase Dashboard → Project Settings → API → **Project URL** |
+| `ALLOWED_ORIGIN` | دامنه‌ای که اپ فلاتر (نسخه‌ی وب، اگر دارید) ازش سرو می‌شه؛ برای اپ موبایل صرفاً native، می‌تونه `*` بمونه |
+
+### ۳) ست کردن سکرت‌ها (هرگز داخل `wrangler.toml` یا گیت نرن)
+
+```bash
+wrangler login
+
+wrangler secret put ENGINE_WORKER_TOKEN
+# مقدار: همون worker_token که موتور پایتون با آن بالا آمده (env/secret خودِ موتور)
+
+wrangler secret put SUPABASE_SERVICE_ROLE_KEY
+# از: Supabase Dashboard → Project Settings → API → service_role key (secret)
+
+wrangler secret put SUPABASE_JWT_SECRET
+# از: Supabase Dashboard → Project Settings → API → JWT Settings → JWT Secret
+```
+
+> ⚠️ `service_role` و `JWT Secret` کلیدهایی هستن که RLS رو دور می‌زنن یا هویت کاربر رو تأیید می‌کنن. هیچ‌وقت توی کد، گیت، یا لاگ ننویسشون.
+
+### ۴) اجرای محلی برای تست
+
+```bash
+cp .dev.vars.example .dev.vars
+# مقادیر واقعی رو داخل .dev.vars بریز (این فایل gitignore شده)
+npm run dev
+```
+
+### ۵) تایپ‌چک و دیپلوی
+
+```bash
+npm run typecheck
+npm run deploy
+```
+
+بعد از دیپلوی، آدرس نهایی چیزی شبیه `https://trustmoney-order-worker.<your-subdomain>.workers.dev` می‌شه. این آدرس رو در تنظیمات اپ فلاتر به‌عنوان base URL سفارش‌ها قرار بده (مسیر: `POST /v1/order-intents`).
+
+### ۶) (اختیاری، توصیه‌شده برای تولید) فعال‌سازی Rate-Limit مشترک با KV
+
+```bash
+wrangler kv:namespace create RATE_LIMIT_KV
+```
+
+خروجیِ `id` رو داخل `wrangler.toml` در بخش کامنت‌شده‌ی `[[kv_namespaces]]` بگذار و کامنتش رو بردار.
+
+---
+
+## تست سریع بعد از دیپلوی
+
+```bash
+curl -X POST https://<your-worker>.workers.dev/v1/order-intents \
+  -H "Authorization: Bearer <یک JWT معتبر Supabase>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "request_id": "11111111-1111-4111-8111-111111111111",
+    "account_id": "22222222-2222-4222-8222-222222222222",
+    "operation": "place_order",
+    "symbol": "XAUUSD",
+    "side": "buy",
+    "order_type": "market",
+    "size": "0.10"
+  }'
+```
+
+پاسخ‌های احتمالی: `202` (پذیرفته شد)، `401` (توکن نامعتبر)، `403` (مالک حساب نیست)، `409` (حساب فعال نیست)، `422` (شکل payload نادرست)، `429` (rate limit)، `502` (موتور در دسترس نیست).
+
+---
+
+## نکات امنیتی مهمی که الان رعایت شده
+
+- ✅ `user_id` هیچ‌وقت از بدنه‌ی کلاینت خونده نمی‌شه — فقط از `sub` داخل JWT.
+- ✅ مالکیت `account_id` قبل از فوروارد، مستقل و سمت سرور چک می‌شه (نه صرفاً اعتماد به کلاینت).
+- ✅ اعتبارسنجیِ decimal (رد کردن `NaN`/`Infinity`/مقادیر منفی) دقیقاً هم‌تراز با موتور.
+- ✅ تایم‌اوت صریح (۸ ثانیه) روی فراخوانی موتور تا یک Engine کند کل ورکر رو قفل نکنه.
+- ✅ سکرت‌ها هیچ‌جا در کد یا کانفیگ غیرمحرمانه قرار ندارن.
+
+## کارهای امنیتی و زیرساختی‌ای که در آینده می‌تونی روشون کار کنی
+
+| اولویت | مورد | چرا مهمه |
+|---|---|---|
+| 🔴 بالا | **محدود کردن KV fallback حافظه‌ای** — الان اگر KV بایند نشه، rate-limit فقط داخل همون isolate کار می‌کنه و بین edge locations مختلف sync نیست. برای تولید، KV یا Durable Object رو الزامی کن (نه اختیاری). |
+| 🔴 بالا | **جلوگیری از replay روی request_id** — الان idempotency نهاییِ `request_id` رو خودِ موتور/Supabase تضمین می‌کنه، ولی خودِ Worker چک نمی‌کنه که یک JWT معتبرِ ربوده‌شده نتونه چند بار همون درخواست رو با request_id های جدید بفرسته. یک nonce-cache کوتاه‌مدت (KV، چند دقیقه TTL) روی ترکیب `user_id + request_id` اضافه کن. |
+| 🟠 متوسط | **مهاجرت از HS256 به JWKS/RS256** — Supabase به سمت کلیدهای نامتقارن (asymmetric signing keys) می‌ره؛ وقتی پروژه این قابلیت رو فعال کنه، بهتره Worker از `/auth/v1/.well-known/jwks.json` بخونه و امضا رو با JWKS چک کنه (چرخش کلید خودکارتر و امن‌تر از یک سکرت ثابت HS256 می‌شه). |
+| 🟠 متوسط | **قرار دادن Engine پشت Cloudflare Access یا mTLS** — الان تنها لایه‌ی محافظتیِ مسیر Worker→Engine یک هدر مخفی ثابته (`X-Worker-Token`). اگر این توکن لو بره، هرکسی که به `ENGINE_BASE_URL` دسترسی شبکه داشته باشه می‌تونه مستقیم به موتور بزنه. اضافه کردن mTLS یا Cloudflare Access Service Token یک لایه‌ی دفاعی مستقل اضافه می‌کنه. |
+| 🟠 متوسط | **چرخش دوره‌ای سکرت‌ها (`ENGINE_WORKER_TOKEN`, `SUPABASE_SERVICE_ROLE_KEY`)** — الان runbook مشخصی برای rotation نداریم؛ یک رویه‌ی زمان‌بندی‌شده (مثلاً هر ۹۰ روز) + امکان overlap دو توکن هم‌زمان در موتور تعریف کن تا rotation بدون downtime ممکن بشه. |
+| 🟡 پایین | **لاگ‌گیری و alerting ساخت‌یافته** — الان خطاها فقط در پاسخ HTTP برمی‌گردن. اتصال به Cloudflare Logpush یا یک سرویس observability (مثل Sentry/Logtail) برای دیدن الگوهای حمله (مثلاً یک user_id که مدام ۴۰۳ می‌گیره) کمک بزرگی به تشخیص زودهنگام می‌کنه. |
+| 🟡 پایین | **هم‌گام نگه‌داشتن schema اعتبارسنجی با موتور به‌صورت خودکار** — چون الان دستی (byte-for-byte) با `OrderIntent` در `app.py` سینک نگه داشته می‌شه، یک تست CI مشترک (مثلاً یک فایل JSON Schema که هم پایتون هم TypeScript از روش validate کنن) ریسک drift بین دو ریپو رو از بین می‌بره. |
+| 🟡 پایین | **محدود کردن CORS دقیق‌تر** — اگر اپ وب ندارید، `ALLOWED_ORIGIN` رو کاملاً حذف/محدود کن و مسیر OPTIONS رو فقط برای دامنه‌های شناخته‌شده باز بذار. |
+
+---
+
+## لایسنس و مالکیت
+
+این Worker بخشی از زیرساخت پروژه‌ی **TrustMoney** است و مستقل از ریپوی موتور (`trustmoney_engine_v3`) نگه‌داری می‌شه؛ قرارداد بین این دو، مستندسازی‌شده در بخش «What it actually does» بالاست و باید هم‌زمان با تغییرات `OrderIntent` در موتور به‌روزرسانی بشه.

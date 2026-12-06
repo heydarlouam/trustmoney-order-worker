@@ -1,0 +1,28 @@
+name = "trustmoney-order-worker"
+main = "src/worker.ts"
+compatibility_date = "2024-09-01"
+
+# ---------------------------------------------------------------------------
+# Non-secret configuration. Safe to commit. Edit these for your environment,
+# or override per environment with `wrangler.staging.toml` / `--env staging`.
+# ---------------------------------------------------------------------------
+[vars]
+ENGINE_BASE_URL   = "https://engine.internal.example.com"
+SUPABASE_URL      = "https://YOUR-PROJECT-REF.supabase.co"
+ALLOWED_ORIGIN    = "https://app.example.com"
+
+# ---------------------------------------------------------------------------
+# Secrets — NEVER put real values here. Set them with:
+#
+#   wrangler secret put ENGINE_WORKER_TOKEN
+#   wrangler secret put SUPABASE_SERVICE_ROLE_KEY
+#   wrangler secret put SUPABASE_JWT_SECRET
+#
+# See README.md -> "راه‌اندازی" for exactly where each value comes from.
+# ---------------------------------------------------------------------------
+
+# Optional shared rate-limit store (recommended for production — without it
+# the worker falls back to a best-effort per-isolate in-memory limiter).
+# [[kv_namespaces]]
+# binding = "RATE_LIMIT_KV"
+# id = "<create with: wrangler kv:namespace create RATE_LIMIT_KV>"

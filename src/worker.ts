@@ -1,0 +1,469 @@
+/**
+ * TrustMoney Order Worker
+ * ------------------------------------------------------------------------
+ * Sits between the Flutter client and the Python Engine's internal API.
+ *
+ *   Flutter  --(Supabase JWT)-->  THIS WORKER  --(X-Worker-Token)-->  Engine
+ *                                      |
+ *                                      +--(service_role, read-only)--> Supabase
+ *
+ * Responsibilities (and ONLY these — see "Non-goals" below):
+ *   1. Authenticate the caller (verify the Supabase access-token JWT).
+ *   2. Authorize the caller (the account_id in the request must belong to
+ *      the authenticated user_id — looked up directly in Supabase, never
+ *      trusted from the client body).
+ *   3. Validate the order-intent shape against the EXACT same rules the
+ *      Engine's Pydantic model enforces (so a bad request fails fast at the
+ *      edge instead of burning an Engine round-trip).
+ *   4. Rate-limit per user to blunt accidental/abusive hammering.
+ *   5. Forward the validated intent to the Engine with the worker secret,
+ *      and relay the Engine's response back verbatim.
+ *
+ * Non-goals (enforced, not just documented):
+ *   - This worker NEVER touches deposits/withdrawals or any balance
+ *     mutation. Only place_order / modify_order / cancel_order / close_order
+ *     are accepted; everything else is rejected at validation time.
+ *   - This worker never talks to SQLite or owns any trading state itself.
+ *     It is a thin, stateless gateway. The Engine remains the sole
+ *     trading-decision authority (see repo docs/PROJECT_ROADMAP.md).
+ */
+
+export interface Env {
+  ENGINE_BASE_URL: string; // e.g. https://engine.internal.trustmoney.example
+  ENGINE_WORKER_TOKEN: string; // secret; must match the Engine's `worker_token`
+  SUPABASE_URL: string; // e.g. https://jjzrgbbobhpjjduegeal.supabase.co
+  SUPABASE_SERVICE_ROLE_KEY: string; // secret; server-side only, bypasses RLS
+  SUPABASE_JWT_SECRET: string; // secret; HS256 secret used to sign user access tokens
+  ALLOWED_ORIGIN?: string; // CORS origin for the Flutter web build, if any
+  RATE_LIMIT_KV?: KVNamespace; // optional; falls back to in-memory if absent
+}
+
+// ---------------------------------------------------------------------------
+// Constants mirrored 1:1 from src/trustmoney_engine/api/app.py's OrderIntent.
+// Keep these in lockstep with the Engine's Pydantic model — a drift here is
+// a correctness bug, not a style choice.
+// ---------------------------------------------------------------------------
+const ALLOWED_OPERATIONS = new Set([
+  "place_order",
+  "modify_order",
+  "cancel_order",
+  "close_order",
+]);
+const ALLOWED_SIDES = new Set(["buy", "sell"]);
+const ALLOWED_ORDER_TYPES = new Set(["market", "limit", "stop"]);
+const MODIFIABLE_FIELDS = ["size", "pending_price", "stop_loss", "take_profit"] as const;
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+const RATE_LIMIT_WINDOW_SECONDS = 10;
+const RATE_LIMIT_MAX_REQUESTS = 20; // per user, per window
+
+// ---------------------------------------------------------------------------
+// Small helpers
+// ---------------------------------------------------------------------------
+
+function json(body: unknown, status: number, extraHeaders?: HeadersInit): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      ...extraHeaders,
+    },
+  });
+}
+
+function corsHeaders(env: Env): HeadersInit {
+  const origin = env.ALLOWED_ORIGIN || "*";
+  return {
+    "access-control-allow-origin": origin,
+    "access-control-allow-methods": "POST, OPTIONS",
+    "access-control-allow-headers": "authorization, content-type",
+    "access-control-max-age": "600",
+    vary: "origin",
+  };
+}
+
+/** A decimal string the Engine's Decimal parser will accept: finite, no NaN/Infinity tokens. */
+function isValidDecimalString(value: unknown): value is string {
+  if (typeof value !== "string" || value.trim() === "") return false;
+  if (!/^-?\d+(\.\d+)?$/.test(value.trim())) return false;
+  return true;
+}
+
+function isPositiveDecimalString(value: unknown): value is string {
+  return isValidDecimalString(value) && Number(value) > 0;
+}
+
+// ---------------------------------------------------------------------------
+// JWT verification (Supabase access tokens are HS256, signed with the
+// project's JWT secret). Verified locally — no network round-trip needed,
+// and it fails closed on any malformed/expired/mis-signed token.
+// ---------------------------------------------------------------------------
+
+interface SupabaseJwtClaims {
+  sub: string; // auth.users.id == public.profiles.id
+  role?: string; // "authenticated" for normal signed-in users
+  exp: number;
+  aud?: string | string[];
+}
+
+function base64UrlToUint8Array(input: string): Uint8Array {
+  const padded = input.replace(/-/g, "+").replace(/_/g, "/");
+  const pad = padded.length % 4 === 0 ? "" : "=".repeat(4 - (padded.length % 4));
+  const raw = atob(padded + pad);
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  return bytes;
+}
+
+function base64UrlToJson<T>(input: string): T {
+  const bytes = base64UrlToUint8Array(input);
+  return JSON.parse(new TextDecoder().decode(bytes)) as T;
+}
+
+async function verifySupabaseJwt(
+  token: string,
+  jwtSecret: string
+): Promise<SupabaseJwtClaims> {
+  const parts = token.split(".");
+  if (parts.length !== 3) throw new Error("malformed_token");
+  const headerB64 = parts[0];
+  const payloadB64 = parts[1];
+  const signatureB64 = parts[2];
+  if (!headerB64 || !payloadB64 || !signatureB64) throw new Error("malformed_token");
+
+  const header = base64UrlToJson<{ alg?: string }>(headerB64);
+  if (header.alg !== "HS256") throw new Error("unsupported_alg");
+
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(jwtSecret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["verify"]
+  );
+
+  const signature = base64UrlToUint8Array(signatureB64);
+  const signedData = new TextEncoder().encode(`${headerB64}.${payloadB64}`);
+  const valid = await crypto.subtle.verify("HMAC", key, signature, signedData);
+  if (!valid) throw new Error("bad_signature");
+
+  const claims = base64UrlToJson<SupabaseJwtClaims>(payloadB64);
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  if (typeof claims.exp !== "number" || claims.exp <= nowSeconds) {
+    throw new Error("token_expired");
+  }
+  if (!claims.sub || !UUID_RE.test(claims.sub)) {
+    throw new Error("missing_subject");
+  }
+  if (claims.role !== "authenticated") {
+    throw new Error("wrong_role");
+  }
+  return claims;
+}
+
+// ---------------------------------------------------------------------------
+// Account ownership check — the client's `account_id` is never trusted on
+// its own. We look it up in Supabase with the service-role key (read-only
+// here) and confirm it belongs to the JWT's user_id, is active, and is not
+// mid/post-liquidation.
+// ---------------------------------------------------------------------------
+
+interface TradingAccountRow {
+  id: string;
+  user_id: string;
+  is_active: boolean;
+  liquidation_status: "active" | "liquidating" | "liquidated";
+}
+
+async function fetchOwnedActiveAccount(
+  env: Env,
+  userId: string,
+  accountId: string
+): Promise<TradingAccountRow | null> {
+  const url =
+    `${env.SUPABASE_URL}/rest/v1/trading_accounts` +
+    `?select=id,user_id,is_active,liquidation_status` +
+    `&id=eq.${encodeURIComponent(accountId)}` +
+    `&user_id=eq.${encodeURIComponent(userId)}` +
+    `&limit=1`;
+
+  const res = await fetch(url, {
+    headers: {
+      apikey: env.SUPABASE_SERVICE_ROLE_KEY,
+      authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+      accept: "application/json",
+    },
+  });
+  if (!res.ok) {
+    throw new Error(`supabase_account_lookup_failed_${res.status}`);
+  }
+  const rows = (await res.json()) as TradingAccountRow[];
+  return rows[0] ?? null;
+}
+
+// ---------------------------------------------------------------------------
+// Rate limiting. Uses KV if bound (shared across the edge); otherwise falls
+// back to a best-effort per-isolate in-memory counter. The KV path is the
+// one that matters in production — the in-memory one only smooths out the
+// common case and must not be relied on alone.
+// ---------------------------------------------------------------------------
+
+const memoryBuckets = new Map<string, { count: number; resetAt: number }>();
+
+async function isRateLimited(env: Env, userId: string): Promise<boolean> {
+  const windowKey = Math.floor(Date.now() / (RATE_LIMIT_WINDOW_SECONDS * 1000));
+  const key = `rl:${userId}:${windowKey}`;
+
+  if (env.RATE_LIMIT_KV) {
+    const current = Number((await env.RATE_LIMIT_KV.get(key)) ?? "0");
+    if (current >= RATE_LIMIT_MAX_REQUESTS) return true;
+    await env.RATE_LIMIT_KV.put(key, String(current + 1), {
+      expirationTtl: RATE_LIMIT_WINDOW_SECONDS * 2,
+    });
+    return false;
+  }
+
+  const now = Date.now();
+  const bucket = memoryBuckets.get(userId);
+  if (!bucket || bucket.resetAt <= now) {
+    memoryBuckets.set(userId, {
+      count: 1,
+      resetAt: now + RATE_LIMIT_WINDOW_SECONDS * 1000,
+    });
+    return false;
+  }
+  bucket.count += 1;
+  return bucket.count > RATE_LIMIT_MAX_REQUESTS;
+}
+
+// ---------------------------------------------------------------------------
+// Order-intent payload validation — mirrors OrderIntent.validate_operation_shape
+// in src/trustmoney_engine/api/app.py exactly. If that model ever changes,
+// this must change with it.
+// ---------------------------------------------------------------------------
+
+interface OrderIntentBody {
+  request_id?: unknown;
+  user_id?: unknown; // never trusted from the client; always overwritten with the JWT subject
+  account_id?: unknown;
+  operation?: unknown;
+  order_id?: unknown;
+  symbol?: unknown;
+  side?: unknown;
+  order_type?: unknown;
+  size?: unknown;
+  pending_price?: unknown;
+  stop_loss?: unknown;
+  take_profit?: unknown;
+}
+
+function validateOrderIntent(body: OrderIntentBody): string | null {
+  if (typeof body.request_id !== "string" || !UUID_RE.test(body.request_id)) {
+    return "request_id_must_be_a_uuid";
+  }
+  if (typeof body.account_id !== "string" || !UUID_RE.test(body.account_id)) {
+    return "account_id_must_be_a_uuid";
+  }
+  if (typeof body.operation !== "string" || !ALLOWED_OPERATIONS.has(body.operation)) {
+    return "operation_must_be_one_of_place_modify_cancel_close_order";
+  }
+
+  if (body.operation === "place_order") {
+    if (typeof body.symbol !== "string" || body.symbol.trim() === "") {
+      return "place_order_requires_symbol";
+    }
+    if (typeof body.side !== "string" || !ALLOWED_SIDES.has(body.side)) {
+      return "place_order_requires_valid_side";
+    }
+    if (typeof body.order_type !== "string" || !ALLOWED_ORDER_TYPES.has(body.order_type)) {
+      return "place_order_requires_valid_order_type";
+    }
+    if (!isPositiveDecimalString(body.size)) {
+      return "place_order_requires_positive_size";
+    }
+    if (body.order_type !== "market") {
+      if (body.pending_price === undefined || !isPositiveDecimalString(body.pending_price)) {
+        return "pending_order_requires_positive_pending_price";
+      }
+    }
+    for (const field of ["stop_loss", "take_profit"] as const) {
+      const value = body[field];
+      if (value !== undefined && value !== null && !isPositiveDecimalString(value)) {
+        return `${field}_must_be_a_positive_decimal_string_when_present`;
+      }
+    }
+    return null;
+  }
+
+  // modify_order / cancel_order / close_order all require order_id.
+  if (typeof body.order_id !== "string" || !UUID_RE.test(body.order_id)) {
+    return "order_id_required_for_order_mutation";
+  }
+
+  if (body.operation === "modify_order") {
+    const providedFields = MODIFIABLE_FIELDS.filter(
+      (field) => body[field] !== undefined
+    );
+    if (providedFields.length === 0) {
+      return "modify_order_requires_at_least_one_modifiable_field";
+    }
+    if ("size" in body && body.size !== undefined && !isPositiveDecimalString(body.size)) {
+      return "pending_order_terms_cannot_be_null_or_invalid";
+    }
+    if (
+      "pending_price" in body &&
+      body.pending_price !== undefined &&
+      !isPositiveDecimalString(body.pending_price)
+    ) {
+      return "pending_order_terms_cannot_be_null_or_invalid";
+    }
+    for (const field of ["stop_loss", "take_profit"] as const) {
+      const value = body[field];
+      if (value !== undefined && value !== null && !isPositiveDecimalString(value)) {
+        return `${field}_must_be_a_positive_decimal_string_when_present`;
+      }
+    }
+  }
+
+  return null;
+}
+
+/** Strips keys that are `undefined` so `model_dump(exclude_unset=True)` semantics are matched. */
+function dropUndefined(body: OrderIntentBody): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(body)) {
+    if (value !== undefined) out[key] = value;
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Engine forwarding
+// ---------------------------------------------------------------------------
+
+async function forwardToEngine(
+  env: Env,
+  intent: Record<string, unknown>
+): Promise<Response> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8_000);
+  try {
+    const engineResponse = await fetch(
+      `${env.ENGINE_BASE_URL}/internal/v1/order-intents`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-worker-token": env.ENGINE_WORKER_TOKEN,
+        },
+        body: JSON.stringify(intent),
+        signal: controller.signal,
+      }
+    );
+    const text = await engineResponse.text();
+    return new Response(text, {
+      status: engineResponse.status,
+      headers: { "content-type": "application/json; charset=utf-8" },
+    });
+  } catch (err) {
+    const timedOut = err instanceof Error && err.name === "AbortError";
+    return json(
+      {
+        error: timedOut ? "engine_timeout" : "engine_unreachable",
+      },
+      502
+    );
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Entry point
+// ---------------------------------------------------------------------------
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    if (request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: corsHeaders(env) });
+    }
+
+    const url = new URL(request.url);
+    if (url.pathname !== "/v1/order-intents" || request.method !== "POST") {
+      return json({ error: "not_found" }, 404, corsHeaders(env));
+    }
+
+    // 1) Authenticate: require a valid Supabase access token.
+    const authHeader = request.headers.get("authorization") ?? "";
+    const bearerMatch = /^Bearer\s+(.+)$/i.exec(authHeader);
+    if (!bearerMatch) {
+      return json({ error: "missing_bearer_token" }, 401, corsHeaders(env));
+    }
+
+    const rawToken = bearerMatch[1];
+    if (!rawToken) {
+      return json({ error: "missing_bearer_token" }, 401, corsHeaders(env));
+    }
+    let claims: SupabaseJwtClaims;
+    try {
+      claims = await verifySupabaseJwt(rawToken, env.SUPABASE_JWT_SECRET);
+    } catch {
+      return json({ error: "invalid_or_expired_token" }, 401, corsHeaders(env));
+    }
+    const userId = claims.sub;
+
+    // 2) Rate limit per authenticated user (after auth, so an attacker can't
+    //    burn the budget of a user_id they don't control).
+    if (await isRateLimited(env, userId)) {
+      return json({ error: "rate_limited" }, 429, corsHeaders(env));
+    }
+
+    // 3) Parse + shape-validate the body.
+    let body: OrderIntentBody;
+    try {
+      body = (await request.json()) as OrderIntentBody;
+    } catch {
+      return json({ error: "invalid_json_body" }, 400, corsHeaders(env));
+    }
+
+    const shapeError = validateOrderIntent(body);
+    if (shapeError) {
+      return json({ error: shapeError }, 422, corsHeaders(env));
+    }
+
+    // 4) Authorization: the body's user_id is NEVER taken from the client.
+    //    It is always the JWT subject. The account_id the client claims
+    //    must resolve to an active, non-liquidated account owned by that user.
+    let account: TradingAccountRow | null;
+    try {
+      account = await fetchOwnedActiveAccount(env, userId, body.account_id as string);
+    } catch {
+      return json({ error: "ownership_check_unavailable" }, 503, corsHeaders(env));
+    }
+    if (!account) {
+      return json({ error: "account_not_found_or_not_owned" }, 403, corsHeaders(env));
+    }
+    if (!account.is_active || account.liquidation_status !== "active") {
+      return json({ error: "account_not_tradable" }, 409, corsHeaders(env));
+    }
+
+    // 5) Build the exact intent the Engine expects and forward it.
+    const intent = dropUndefined({
+      ...body,
+      user_id: userId, // server-derived, overrides anything the client sent
+      account_id: account.id,
+    });
+
+    const engineResponse = await forwardToEngine(env, intent);
+    const headers = new Headers(engineResponse.headers);
+    for (const [key, value] of Object.entries(corsHeaders(env))) {
+      headers.set(key, value as string);
+    }
+    return new Response(engineResponse.body, {
+      status: engineResponse.status,
+      headers,
+    });
+  },
+};
