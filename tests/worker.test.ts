@@ -148,6 +148,85 @@ test("accepts a correctly signed Supabase ES256 JWT using the published JWKS", a
   assert.deepEqual(await response.json(), { state: "accepted_for_processing" });
 });
 
+
+test("accepts Engine-compatible UUID versions and exponent-form decimal strings", async () => {
+  const token = await makeToken({ sub: "aaaaaaaa-aaaa-7aaa-8aaa-aaaaaaaaaaaa" });
+  const calls: RequestInit[] = [];
+  const jwk = await publicJwkPromise;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === `${SUPABASE_URL}/auth/v1/.well-known/jwks.json`) {
+      return new Response(JSON.stringify({ keys: [jwk] }), { status: 200 });
+    }
+    calls.push(init ?? {});
+    return new Response(JSON.stringify({ state: "accepted_for_processing" }), { status: 202 });
+  }) as typeof fetch;
+  const response = await worker.fetch(request(token, {
+    ...validIntent,
+    request_id: "aaaaaaaa-aaaa-7aaa-8aaa-aaaaaaaaaaaa",
+    account_id: "bbbbbbbb-bbbb-8bbb-abbb-bbbbbbbbbbbb",
+    size: "1e-3",
+  }), env);
+  assert.equal(response.status, 202);
+  const forwarded = JSON.parse(String(calls[0]?.body));
+  assert.equal(forwarded.user_id, "aaaaaaaa-aaaa-7aaa-8aaa-aaaaaaaaaaaa");
+  assert.equal(forwarded.size, "1e-3");
+});
+
+test("forwards all four Engine operations with operation-specific fields", async () => {
+  const token = await makeToken();
+  const jwk = await publicJwkPromise;
+  const forwarded: Array<Record<string, unknown>> = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === `${SUPABASE_URL}/auth/v1/.well-known/jwks.json`) {
+      return new Response(JSON.stringify({ keys: [jwk] }), { status: 200 });
+    }
+    forwarded.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+    return new Response(JSON.stringify({ accepted: true }), { status: 202 });
+  }) as typeof fetch;
+
+  const orderId = "44444444-4444-4444-8444-444444444444";
+  const intents = [
+    validIntent,
+    { request_id: REQUEST_ID, account_id: ACCOUNT_ID, operation: "modify_order",
+      order_id: orderId, stop_loss: "2300.5" },
+    { request_id: REQUEST_ID, account_id: ACCOUNT_ID, operation: "cancel_order", order_id: orderId },
+    { request_id: REQUEST_ID, account_id: ACCOUNT_ID, operation: "close_order", order_id: orderId },
+  ];
+  for (const intent of intents) {
+    const response = await worker.fetch(request(token, {
+      ...intent, ignored_client_field: "must_not_be_forwarded",
+    }), env);
+    assert.equal(response.status, 202);
+    assert.deepEqual(await response.json(), { accepted: true });
+  }
+  assert.deepEqual(forwarded.map((intent) => intent.operation),
+    ["place_order", "modify_order", "cancel_order", "close_order"]);
+  assert.equal(forwarded.every((intent) => intent.user_id === USER_ID), true);
+  assert.equal(forwarded.some((intent) => "ignored_client_field" in intent), false);
+  assert.equal(forwarded[1]?.stop_loss, "2300.5");
+});
+
+test("preserves Engine status and response body for authorization, conflict, and unavailable errors", async () => {
+  const token = await makeToken();
+  const jwk = await publicJwkPromise;
+  const cases = [
+    { status: 401, body: { detail: "unauthorized_worker" } },
+    { status: 409, body: { detail: "market_closed" } },
+    { status: 503, body: { detail: "order_intake_unavailable" } },
+  ];
+  for (const expected of cases) {
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      if (String(input) === `${SUPABASE_URL}/auth/v1/.well-known/jwks.json`) {
+        return new Response(JSON.stringify({ keys: [jwk] }), { status: 200 });
+      }
+      return new Response(JSON.stringify(expected.body), { status: expected.status });
+    }) as typeof fetch;
+    const response = await worker.fetch(request(token), env);
+    assert.equal(response.status, expected.status);
+    assert.deepEqual(await response.json(), expected.body);
+  }
+});
+
 test("rejects wrong JWT issuer and audience after signature verification", async () => {
   const wrongIssuer = await makeToken({ iss: "https://attacker.invalid/auth/v1" });
   const issuerResponse = await worker.fetch(request(wrongIssuer), env);
