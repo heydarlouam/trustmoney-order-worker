@@ -444,7 +444,7 @@ export default {
 
     // 3) Parse + shape-validate a bounded JSON object.
     const contentType = request.headers.get("content-type") ?? "";
-    if (!/^application\\/json(?:\\s*;|\\s*$)/i.test(contentType)) {
+    if (!/^application\/json(?:\s*;|\s*$)/i.test(contentType)) {
       return json({ error: "content_type_must_be_application_json" }, 415, corsHeaders(request, env));
     }
     const declaredLength = Number(request.headers.get("content-length") ?? "0");
