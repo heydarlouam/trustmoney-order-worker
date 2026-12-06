@@ -179,7 +179,7 @@ curl -X POST https://<your-worker>.workers.dev/v1/order-intents \
 | 🔴 بالا | تنظیم Secretهای Production | `ENGINE_WORKER_TOKEN` باید مستقیماً در Cloudflare تنظیم شود؛ هیچ مقداری نباید در Git قرار بگیرد. |
 | 🔴 بالا | تست End-to-End | پس از استقرار Engine V3 و پیکربندی Worker باید ثبت/ویرایش/لغو/بستن سفارش با حساب واقعی آزمایشی بررسی شود. |
 | 🟠 متوسط | محافظت مستقل مسیر Worker به Engine | بررسی Cloudflare Access یا mTLS برای افزودن لایه‌ای مستقل در کنار `X-Worker-Token`. |
-| 🟠 متوسط | Runbook چرخش Secretها | روش امن rotation برای `ENGINE_WORKER_TOKEN` و `SUPABASE_SERVICE_ROLE_KEY` باید تعریف و تمرین شود. |
+| 🟠 متوسط | Runbook چرخش Secretها | روش امن rotation برای `ENGINE_WORKER_TOKEN` باید تعریف و تمرین شود. |
 | 🟡 پایین | Logging و alerting ساخت‌یافته | اتصال Logpush یا ابزار observability و تعریف هشدارهای عملیاتی. |
 | 🟡 پایین | جلوگیری از replay در لایه Gateway | نیازمندی و راهکار nonce/idempotency در Gateway باید با idempotency موتور و Supabase هماهنگ شود؛ نباید فقط یک cache موازی و ناسازگار اضافه شود. |
 | 🟡 پایین | جلوگیری از drift قرارداد سفارش | اعتبارسنجی TypeScript باید با مدل `OrderIntent` در Engine همگام بماند؛ در حال حاضر schema مشترک خودکار بین دو مخزن وجود ندارد. |
