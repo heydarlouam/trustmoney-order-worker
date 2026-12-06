@@ -414,25 +414,25 @@ export default {
     const authHeader = request.headers.get("authorization") ?? "";
     const bearerMatch = /^Bearer\s+(.+)$/i.exec(authHeader);
     if (!bearerMatch) {
-      return json({ error: "missing_bearer_token" }, 401, corsHeaders(env));
+      return json({ error: "missing_bearer_token" }, 401, corsHeaders(request, env));
     }
 
     const rawToken = bearerMatch[1];
     if (!rawToken) {
-      return json({ error: "missing_bearer_token" }, 401, corsHeaders(env));
+      return json({ error: "missing_bearer_token" }, 401, corsHeaders(request, env));
     }
     let claims: SupabaseJwtClaims;
     try {
       claims = await verifySupabaseJwt(rawToken, env.SUPABASE_JWT_SECRET);
     } catch {
-      return json({ error: "invalid_or_expired_token" }, 401, corsHeaders(env));
+      return json({ error: "invalid_or_expired_token" }, 401, corsHeaders(request, env));
     }
     const userId = claims.sub;
 
     // 2) Rate limit per authenticated user (after auth, so an attacker can't
     //    burn the budget of a user_id they don't control).
     if (await isRateLimited(env, userId)) {
-      return json({ error: "rate_limited" }, 429, corsHeaders(env));
+      return json({ error: "rate_limited" }, 429, corsHeaders(request, env));
     }
 
     // 3) Parse + shape-validate a bounded JSON object.
@@ -461,7 +461,7 @@ export default {
 
     const shapeError = validateOrderIntent(body);
     if (shapeError) {
-      return json({ error: shapeError }, 422, corsHeaders(env));
+      return json({ error: shapeError }, 422, corsHeaders(request, env));
     }
 
     // 4) Authorization: the body's user_id is NEVER taken from the client.
@@ -471,13 +471,13 @@ export default {
     try {
       account = await fetchOwnedActiveAccount(env, userId, body.account_id as string);
     } catch {
-      return json({ error: "ownership_check_unavailable" }, 503, corsHeaders(env));
+      return json({ error: "ownership_check_unavailable" }, 503, corsHeaders(request, env));
     }
     if (!account) {
-      return json({ error: "account_not_found_or_not_owned" }, 403, corsHeaders(env));
+      return json({ error: "account_not_found_or_not_owned" }, 403, corsHeaders(request, env));
     }
     if (!account.is_active || account.liquidation_status !== "active") {
-      return json({ error: "account_not_tradable" }, 409, corsHeaders(env));
+      return json({ error: "account_not_tradable" }, 409, corsHeaders(request, env));
     }
 
     // 5) Build the exact intent the Engine expects and forward it.
@@ -489,7 +489,7 @@ export default {
 
     const engineResponse = await forwardToEngine(env, intent);
     const headers = new Headers(engineResponse.headers);
-    for (const [key, value] of Object.entries(corsHeaders(env))) {
+    for (const [key, value] of Object.entries(corsHeaders(request, env))) {
       headers.set(key, value as string);
     }
     return new Response(engineResponse.body, {
