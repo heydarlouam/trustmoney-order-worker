@@ -93,4 +93,6 @@ The following secrets must be set directly in Cloudflare and must never be commi
 
 ## 7. Completion decision
 
-**The strict rate-limit implementation and its source-level tests are complete, subject to CI confirmation.** Production readiness is not claimed. A real Cloudflare runtime test and the other Production gates above remain outstanding.
+**The strict rate-limit implementation, source-level tests, and CI validation are complete.** The successful CI run [47702676886](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47702676886) passed TypeScript typecheck, all 13 unit tests, and Wrangler dry-run bundle plus Durable Object migration validation. The tested implementation commit was `7025ad6ba40426a204b05ef70e91c44b55a40fac`.
+
+Production readiness is not claimed. A real Cloudflare runtime test and the other Production gates above remain outstanding.
