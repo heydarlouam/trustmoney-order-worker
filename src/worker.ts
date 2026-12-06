@@ -35,7 +35,7 @@ export interface Env {
   SUPABASE_SERVICE_ROLE_KEY: string; // secret; server-side only, bypasses RLS
   SUPABASE_JWT_SECRET: string; // secret; HS256 secret used to sign user access tokens
   ALLOWED_ORIGIN?: string; // Comma-separated exact origins; omit for native-only clients
-  RATE_LIMIT_KV?: KVNamespace; // optional; falls back to in-memory if absent
+  RATE_LIMIT_KV?: KVNamespace;\n  APP_ENV?: "development" | "production";
 }
 
 // ---------------------------------------------------------------------------
@@ -438,8 +438,12 @@ export default {
 
     // 2) Rate limit per authenticated user (after auth, so an attacker can't
     //    burn the budget of a user_id they don't control).
-    if (await isRateLimited(env, userId)) {
-      return json({ error: "rate_limited" }, 429, corsHeaders(request, env));
+    try {
+      if (await isRateLimited(env, userId)) {
+        return json({ error: "rate_limited" }, 429, corsHeaders(request, env));
+      }
+    } catch {
+      return json({ error: "rate_limit_unavailable" }, 503, corsHeaders(request, env));
     }
 
     // 3) Parse + shape-validate a bounded JSON object.
