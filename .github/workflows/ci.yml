@@ -25,3 +25,5 @@ jobs:
         run: npm run typecheck
       - name: Unit tests
         run: npm test
+      - name: Validate Wrangler bundle and Durable Object migration
+        run: npm run build:worker
