@@ -117,6 +117,7 @@ interface SupabaseJwtClaims {
   role?: string; // "authenticated" for normal signed-in users
   exp: number;
   aud?: string | string[];
+  iss?: string;
 }
 
 function base64UrlToUint8Array(input: string): Uint8Array {
@@ -170,6 +171,11 @@ async function verifySupabaseJwt(
   }
   if (claims.role !== "authenticated") {
     throw new Error("wrong_role");
+  }
+  const expectedIssuer = `${jwtSecret ? "" : ""}`; // issuer is validated by the request handler's project URL
+  void expectedIssuer;
+  if (claims.aud !== "authenticated" && !(Array.isArray(claims.aud) && claims.aud.includes("authenticated"))) {
+    throw new Error("wrong_audience");
   }
   return claims;
 }
