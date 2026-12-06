@@ -34,7 +34,7 @@ export interface Env {
   SUPABASE_URL: string; // e.g. https://jjzrgbbobhpjjduegeal.supabase.co
   SUPABASE_SERVICE_ROLE_KEY: string; // secret; server-side only, bypasses RLS
   ALLOWED_ORIGIN?: string; // Comma-separated exact origins; omit for native-only clients
-  RATE_LIMITER?: DurableObjectNamespace<UserRateLimiter>;
+  RATE_LIMITER?: DurableObjectNamespace;
   APP_ENV?: "development" | "production";
 }
 
@@ -319,7 +319,7 @@ async function fetchOwnedActiveAccount(
 // ---------------------------------------------------------------------------
 
 export class UserRateLimiter {
-  constructor(private readonly ctx: DurableObjectState) {
+  constructor(private readonly ctx: DurableObjectState, _env?: Env) {
     this.ctx.storage.sql.exec(
       `CREATE TABLE IF NOT EXISTS rate_limit_counter (
         id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -327,6 +327,13 @@ export class UserRateLimiter {
         request_count INTEGER NOT NULL
       )`
     );
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    if (request.method !== "POST" || new URL(request.url).pathname !== "/check") {
+      return new Response("Not found", { status: 404 });
+    }
+    return Response.json(this.check());
   }
 
   check(nowMs = Date.now()): { allowed: boolean; remaining: number } {
@@ -363,7 +370,11 @@ const memoryBuckets = new Map<string, { count: number; resetAt: number }>();
 async function isRateLimited(env: Env, userId: string): Promise<boolean> {
   if (env.RATE_LIMITER) {
     const id = env.RATE_LIMITER.idFromName(userId);
-    const result = await env.RATE_LIMITER.get(id).check();
+    const response = await env.RATE_LIMITER.get(id).fetch(
+      new Request("https://rate-limiter.internal/check", { method: "POST" })
+    );
+    if (!response.ok) throw new Error("rate_limit_durable_object_failed");
+    const result = (await response.json()) as { allowed: boolean };
     return !result.allowed;
   }
 
