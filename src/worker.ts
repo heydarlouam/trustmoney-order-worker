@@ -33,7 +33,6 @@ export interface Env {
   ENGINE_WORKER_TOKEN: string; // secret; must match the Engine's `worker_token`
   SUPABASE_URL: string; // e.g. https://jjzrgbbobhpjjduegeal.supabase.co
   SUPABASE_SERVICE_ROLE_KEY: string; // secret; server-side only, bypasses RLS
-  SUPABASE_JWT_SECRET: string; // secret; HS256 secret used to sign user access tokens
   ALLOWED_ORIGIN?: string; // Comma-separated exact origins; omit for native-only clients
   RATE_LIMIT_KV?: KVNamespace;
   APP_ENV?: "development" | "production";
@@ -137,20 +136,40 @@ function isPositiveDecimalString(value: unknown): value is string {
 }
 
 // ---------------------------------------------------------------------------
-// JWT verification (Supabase access tokens are HS256, signed with the
-// project's JWT secret). Verified locally — no network round-trip needed,
-// and it fails closed on any malformed/expired/mis-signed token.
+// Supabase JWT verification using the project's published ES256 JWKS.
+// The JWKS endpoint contains public verification keys only; no signing secret
+// is stored in Worker configuration. Keys are cached briefly per isolate.
 // ---------------------------------------------------------------------------
 
 interface SupabaseJwtClaims {
-  sub: string; // auth.users.id == public.profiles.id
-  role?: string; // "authenticated" for normal signed-in users
+  sub: string;
+  role?: string;
   exp: number;
   aud?: string | string[];
   iss?: string;
+  nbf?: number;
 }
 
+interface SupabaseJwk {
+  kty: string;
+  crv?: string;
+  alg?: string;
+  use?: string;
+  key_ops?: string[];
+  kid?: string;
+  x?: string;
+  y?: string;
+}
+
+interface SupabaseJwks {
+  keys: SupabaseJwk[];
+}
+
+let jwksCache: { url: string; expiresAt: number; keys: SupabaseJwk[] } | null = null;
+const JWKS_CACHE_TTL_MS = 5 * 60 * 1000;
+
 function base64UrlToUint8Array(input: string): Uint8Array {
+  if (!/^[A-Za-z0-9_-]+$/.test(input)) throw new Error("malformed_base64url");
   const padded = input.replace(/-/g, "+").replace(/_/g, "/");
   const pad = padded.length % 4 === 0 ? "" : "=".repeat(4 - (padded.length % 4));
   const raw = atob(padded + pad);
@@ -160,36 +179,75 @@ function base64UrlToUint8Array(input: string): Uint8Array {
 }
 
 function base64UrlToJson<T>(input: string): T {
-  const bytes = base64UrlToUint8Array(input);
-  return JSON.parse(new TextDecoder().decode(bytes)) as T;
+  return JSON.parse(new TextDecoder().decode(base64UrlToUint8Array(input))) as T;
 }
 
-async function verifySupabaseJwt(
-  token: string,
-  jwtSecret: string,
-  supabaseUrl: string
-): Promise<SupabaseJwtClaims> {
-  const parts = token.split(".");
-  if (parts.length !== 3) throw new Error("malformed_token");
-  const headerB64 = parts[0];
-  const payloadB64 = parts[1];
-  const signatureB64 = parts[2];
-  if (!headerB64 || !payloadB64 || !signatureB64) throw new Error("malformed_token");
+async function fetchSupabaseJwks(supabaseUrl: string, forceRefresh = false): Promise<SupabaseJwk[]> {
+  const url = `${supabaseUrl.replace(/\/$/, "")}/auth/v1/.well-known/jwks.json`;
+  if (!forceRefresh && jwksCache && jwksCache.url === url && jwksCache.expiresAt > Date.now()) {
+    return jwksCache.keys;
+  }
 
-  const header = base64UrlToJson<{ alg?: string }>(headerB64);
-  if (header.alg !== "HS256") throw new Error("unsupported_alg");
+  const response = await fetch(url, { headers: { accept: "application/json" } });
+  if (!response.ok) throw new Error("jwks_fetch_failed");
+  const payload = (await response.json()) as SupabaseJwks;
+  if (!payload || !Array.isArray(payload.keys)) throw new Error("invalid_jwks");
 
-  const key = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(jwtSecret),
-    { name: "HMAC", hash: "SHA-256" },
+  const keys = payload.keys.filter((key) =>
+    key.kty === "EC" &&
+    key.crv === "P-256" &&
+    key.alg === "ES256" &&
+    key.use === "sig" &&
+    Array.isArray(key.key_ops) &&
+    key.key_ops.includes("verify") &&
+    typeof key.kid === "string" &&
+    typeof key.x === "string" &&
+    typeof key.y === "string"
+  );
+  if (keys.length === 0) throw new Error("no_supported_jwks_keys");
+  jwksCache = { url, keys, expiresAt: Date.now() + JWKS_CACHE_TTL_MS };
+  return keys;
+}
+
+async function findVerificationKey(supabaseUrl: string, kid: string): Promise<CryptoKey> {
+  let keys = await fetchSupabaseJwks(supabaseUrl);
+  let jwk = keys.find((candidate) => candidate.kid === kid);
+  // A newly rotated key may not be in the short-lived cache; refresh once.
+  if (!jwk) {
+    keys = await fetchSupabaseJwks(supabaseUrl, true);
+    jwk = keys.find((candidate) => candidate.kid === kid);
+  }
+  if (!jwk) throw new Error("unknown_signing_key");
+
+  return crypto.subtle.importKey(
+    "jwk",
+    jwk as JsonWebKey,
+    { name: "ECDSA", namedCurve: "P-256" },
     false,
     ["verify"]
   );
+}
 
+async function verifySupabaseJwt(token: string, supabaseUrl: string): Promise<SupabaseJwtClaims> {
+  const parts = token.split(".");
+  if (parts.length !== 3) throw new Error("malformed_token");
+  const [headerB64, payloadB64, signatureB64] = parts;
+  if (!headerB64 || !payloadB64 || !signatureB64) throw new Error("malformed_token");
+
+  const header = base64UrlToJson<{ alg?: string; kid?: string; typ?: string }>(headerB64);
+  if (header.alg !== "ES256" || typeof header.kid !== "string" || header.kid.length === 0) {
+    throw new Error("unsupported_signing_algorithm");
+  }
+
+  const key = await findVerificationKey(supabaseUrl, header.kid);
   const signature = base64UrlToUint8Array(signatureB64);
   const signedData = new TextEncoder().encode(`${headerB64}.${payloadB64}`);
-  const valid = await crypto.subtle.verify("HMAC", key, signature, signedData);
+  const valid = await crypto.subtle.verify(
+    { name: "ECDSA", hash: "SHA-256" },
+    key,
+    signature,
+    signedData
+  );
   if (!valid) throw new Error("bad_signature");
 
   const claims = base64UrlToJson<SupabaseJwtClaims>(payloadB64);
@@ -197,12 +255,14 @@ async function verifySupabaseJwt(
   if (typeof claims.exp !== "number" || claims.exp <= nowSeconds) {
     throw new Error("token_expired");
   }
+  if (typeof claims.nbf === "number" && claims.nbf > nowSeconds) {
+    throw new Error("token_not_yet_valid");
+  }
   if (!claims.sub || !UUID_RE.test(claims.sub)) {
     throw new Error("missing_subject");
   }
-  if (claims.role !== "authenticated") {
-    throw new Error("wrong_role");
-  }
+  if (claims.role !== "authenticated") throw new Error("wrong_role");
+
   const expectedIssuer = `${supabaseUrl.replace(/\/$/, "")}/auth/v1`;
   if (claims.iss !== expectedIssuer) throw new Error("wrong_issuer");
   if (claims.aud !== "authenticated" && !(Array.isArray(claims.aud) && claims.aud.includes("authenticated"))) {
@@ -463,7 +523,7 @@ export default {
     }
     let claims: SupabaseJwtClaims;
     try {
-      claims = await verifySupabaseJwt(rawToken, env.SUPABASE_JWT_SECRET, env.SUPABASE_URL);
+      claims = await verifySupabaseJwt(rawToken, env.SUPABASE_URL);
     } catch {
       return json({ error: "invalid_or_expired_token" }, 401, corsHeaders(request, env));
     }
