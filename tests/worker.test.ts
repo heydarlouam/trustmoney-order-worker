@@ -11,7 +11,7 @@ const SIGNING_KID = "unit-test-es256-key";
 function base64url(value: Uint8Array): string {
   let binary = "";
   for (const byte of value) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/=/g, "").replace(/\\+/g, "-").replace(/\\//g, "_");
+  return btoa(binary).replace(/=/g, "").replaceAll("+", "-").replaceAll("/", "_");
 }
 
 const keyPairPromise = crypto.subtle.generateKey(
