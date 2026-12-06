@@ -1,0 +1,130 @@
+import assert from "node:assert/strict";
+import { afterEach, test } from "node:test";
+import worker from "../src/worker";
+
+const USER_ID = "11111111-1111-4111-8111-111111111111";
+const ACCOUNT_ID = "22222222-2222-4222-8222-222222222222";
+const REQUEST_ID = "33333333-3333-4333-8333-333333333333";
+const JWT_SECRET = "unit-test-jwt-secret";
+const SUPABASE_URL = "https://jjzrgbbobhpjjduegeal.supabase.co";
+
+function base64url(value: Uint8Array): string {
+  let binary = "";
+  for (const byte of value) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+}
+
+async function makeToken(overrides: Record<string, unknown> = {}): Promise<string> {
+  const header = base64url(new TextEncoder().encode(JSON.stringify({ alg: "HS256", typ: "JWT" })));
+  const payload = base64url(new TextEncoder().encode(JSON.stringify({
+    sub: USER_ID,
+    role: "authenticated",
+    aud: "authenticated",
+    iss: `${SUPABASE_URL}/auth/v1`,
+    exp: Math.floor(Date.now() / 1000) + 300,
+    ...overrides,
+  })));
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(JWT_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${header}.${payload}`)));
+  return `${header}.${payload}.${base64url(signature)}`;
+}
+
+const validIntent = {
+  request_id: REQUEST_ID,
+  account_id: ACCOUNT_ID,
+  operation: "place_order",
+  symbol: "XAUUSD",
+  side: "buy",
+  order_type: "market",
+  size: "0.10",
+};
+
+const env = {
+  ENGINE_BASE_URL: "https://engine.test.invalid",
+  ENGINE_WORKER_TOKEN: "engine-worker-secret",
+  SUPABASE_URL,
+  SUPABASE_SERVICE_ROLE_KEY: "service-role-test-key",
+  SUPABASE_JWT_SECRET: JWT_SECRET,
+  ALLOWED_ORIGIN: "https://app.test.invalid",
+};
+
+const originalFetch = globalThis.fetch;
+afterEach(() => { globalThis.fetch = originalFetch; });
+
+function request(token: string, body: unknown = validIntent, headers: Record<string, string> = {}): Request {
+  return new Request("https://worker.test.invalid/v1/order-intents", {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${token}`,
+      "content-type": "application/json",
+      ...headers,
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+test("rejects requests without a bearer token before network access", async () => {
+  const response = await worker.fetch(new Request("https://worker.test.invalid/v1/order-intents", { method: "POST" }), env);
+  assert.equal(response.status, 401);
+  assert.deepEqual(await response.json(), { error: "missing_bearer_token" });
+});
+
+test("rejects an Origin outside the exact allowlist", async () => {
+  const response = await worker.fetch(new Request("https://worker.test.invalid/v1/order-intents", {
+    method: "OPTIONS",
+    headers: { origin: "https://attacker.test.invalid" },
+  }), env);
+  assert.equal(response.status, 403);
+});
+
+test("rejects wrong JWT issuer and audience", async () => {
+  const wrongIssuer = await makeToken({ iss: "https://attacker.invalid/auth/v1" });
+  const issuerResponse = await worker.fetch(request(wrongIssuer), env);
+  assert.equal(issuerResponse.status, 401);
+
+  const wrongAudience = await makeToken({ aud: "anon" });
+  const audienceResponse = await worker.fetch(request(wrongAudience), env);
+  assert.equal(audienceResponse.status, 401);
+});
+
+test("rejects non-JSON content types and malformed operation payloads", async () => {
+  const token = await makeToken();
+  const contentTypeResponse = await worker.fetch(request(token, validIntent, { "content-type": "text/plain" }), env);
+  assert.equal(contentTypeResponse.status, 415);
+
+  const badIntent = { ...validIntent, size: "Infinity" };
+  const payloadResponse = await worker.fetch(request(token, badIntent), env);
+  assert.equal(payloadResponse.status, 422);
+});
+
+test("checks account ownership and forwards only JWT-derived user identity", async () => {
+  const token = await makeToken();
+  const calls: Array<{ url: string; init?: RequestInit }> = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    calls.push({ url, init });
+    if (url.includes("/rest/v1/trading_accounts")) {
+      return new Response(JSON.stringify([{
+        id: ACCOUNT_ID, user_id: USER_ID, is_active: true, liquidation_status: "active",
+      }]), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return new Response(JSON.stringify({ status: "accepted" }), { status: 202 });
+  }) as typeof fetch;
+
+  const response = await worker.fetch(request(token, { ...validIntent, user_id: "99999999-9999-4999-8999-999999999999" }), env);
+  assert.equal(response.status, 202);
+  assert.equal(calls.length, 2);
+  const forwarded = JSON.parse(String(calls[1]?.init?.body));
+  assert.equal(forwarded.user_id, USER_ID);
+  assert.equal(forwarded.account_id, ACCOUNT_ID);
+  assert.equal(new Headers(calls[1]?.init?.headers).get("x-worker-token"), "engine-worker-secret");
+});
+
+test("fails closed when the owned account is inactive", async () => {
+  const token = await makeToken();
+  globalThis.fetch = (async () => new Response(JSON.stringify([{
+    id: ACCOUNT_ID, user_id: USER_ID, is_active: false, liquidation_status: "active",
+  }]), { status: 200 })) as typeof fetch;
+  const response = await worker.fetch(request(token), env);
+  assert.equal(response.status, 409);
+});
