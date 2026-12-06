@@ -34,7 +34,7 @@ export interface Env {
   SUPABASE_URL: string; // e.g. https://jjzrgbbobhpjjduegeal.supabase.co
   SUPABASE_SERVICE_ROLE_KEY: string; // secret; server-side only, bypasses RLS
   ALLOWED_ORIGIN?: string; // Comma-separated exact origins; omit for native-only clients
-  RATE_LIMIT_KV?: KVNamespace;
+  RATE_LIMITER?: DurableObjectNamespace<UserRateLimiter>;
   APP_ENV?: "development" | "production";
 }
 
@@ -312,30 +312,66 @@ async function fetchOwnedActiveAccount(
 }
 
 // ---------------------------------------------------------------------------
-// Rate limiting. Uses KV if bound (shared across the edge); otherwise falls
-// back to a best-effort per-isolate in-memory counter. The KV path is the
-// one that matters in production — the in-memory one only smooths out the
-// common case and must not be relied on alone.
+// Strict per-user rate limiting.
+// Each authenticated user maps to one globally unique Durable Object. A
+// single SQLite UPSERT decides and increments the fixed-window counter;
+// the SQL statement is atomic and does not yield between read and write.
 // ---------------------------------------------------------------------------
+
+export class UserRateLimiter {
+  constructor(private readonly ctx: DurableObjectState) {
+    this.ctx.storage.sql.exec(
+      `CREATE TABLE IF NOT EXISTS rate_limit_counter (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        window_start_ms INTEGER NOT NULL,
+        request_count INTEGER NOT NULL
+      )`
+    );
+  }
+
+  check(nowMs = Date.now()): { allowed: boolean; remaining: number } {
+    const windowMs = RATE_LIMIT_WINDOW_SECONDS * 1000;
+    const windowStartMs = Math.floor(nowMs / windowMs) * windowMs;
+    const rows = this.ctx.storage.sql.exec<{ request_count: number }>(
+      `INSERT INTO rate_limit_counter (id, window_start_ms, request_count)
+       VALUES (1, ?, 1)
+       ON CONFLICT(id) DO UPDATE SET
+         window_start_ms = excluded.window_start_ms,
+         request_count = CASE
+           WHEN rate_limit_counter.window_start_ms = excluded.window_start_ms
+             THEN rate_limit_counter.request_count + 1
+           ELSE 1
+         END
+       WHERE rate_limit_counter.window_start_ms <> excluded.window_start_ms
+          OR rate_limit_counter.request_count < ?
+       RETURNING request_count`,
+      windowStartMs,
+      RATE_LIMIT_MAX_REQUESTS
+    ).toArray();
+
+    if (rows.length === 0) return { allowed: false, remaining: 0 };
+    const count = rows[0]!.request_count;
+    return {
+      allowed: true,
+      remaining: Math.max(0, RATE_LIMIT_MAX_REQUESTS - count),
+    };
+  }
+}
 
 const memoryBuckets = new Map<string, { count: number; resetAt: number }>();
 
 async function isRateLimited(env: Env, userId: string): Promise<boolean> {
-  if (env.APP_ENV === "production" && !env.RATE_LIMIT_KV) {
+  if (env.RATE_LIMITER) {
+    const id = env.RATE_LIMITER.idFromName(userId);
+    const result = await env.RATE_LIMITER.get(id).check();
+    return !result.allowed;
+  }
+
+  if (env.APP_ENV === "production") {
     throw new Error("production_rate_limit_store_missing");
   }
-  const windowKey = Math.floor(Date.now() / (RATE_LIMIT_WINDOW_SECONDS * 1000));
-  const key = `rl:${userId}:${windowKey}`;
 
-  if (env.RATE_LIMIT_KV) {
-    const current = Number((await env.RATE_LIMIT_KV.get(key)) ?? "0");
-    if (current >= RATE_LIMIT_MAX_REQUESTS) return true;
-    await env.RATE_LIMIT_KV.put(key, String(current + 1), {
-      expirationTtl: RATE_LIMIT_WINDOW_SECONDS * 2,
-    });
-    return false;
-  }
-
+  // Local-only fallback. Never used in production.
   const now = Date.now();
   const bucket = memoryBuckets.get(userId);
   if (!bucket || bucket.resetAt <= now) {
