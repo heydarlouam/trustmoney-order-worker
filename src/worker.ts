@@ -75,6 +75,35 @@ function json(body: unknown, status: number, extraHeaders?: HeadersInit): Respon
   });
 }
 
+async function readBoundedBody(request: Request): Promise<string | null> {
+  const reader = request.body?.getReader();
+  if (!reader) return "";
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > MAX_REQUEST_BODY_BYTES) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+  } catch (error) {
+    await reader.cancel().catch(() => undefined);
+    throw error;
+  }
+  const bytes = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
 function allowedOrigins(env: Env): Set<string> {
   return new Set((env.ALLOWED_ORIGIN ?? "").split(",").map((origin) => origin.trim()).filter(Boolean));
 }
@@ -458,8 +487,8 @@ export default {
     }
     let body: OrderIntentBody;
     try {
-      const rawBody = await request.text();
-      if (new TextEncoder().encode(rawBody).byteLength > MAX_REQUEST_BODY_BYTES) {
+      const rawBody = await readBoundedBody(request);
+      if (rawBody === null) {
         return json({ error: "request_body_too_large" }, 413, corsHeaders(request, env));
       }
       const parsed: unknown = JSON.parse(rawBody);
