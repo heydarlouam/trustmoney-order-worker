@@ -20,7 +20,7 @@ sequenceDiagram
     participant E as Python Engine
 
     F->>W: POST /v1/order-intents  (Authorization: Bearer <Supabase JWT>)
-    W->>W: 1) اعتبارسنجی امضای JWT (HS256)
+    W->>W: 1) اعتبارسنجی امضای JWT (HS256 + issuer/audience)
     W->>W: 2) Rate limit بر اساس user_id
     W->>W: 3) اعتبارسنجی شکل payload (مطابق مدل Engine)
     W->>S: 4) آیا account_id متعلق به همین user_id و فعال است؟
@@ -46,9 +46,9 @@ sequenceDiagram
 
 | # | Step | Detail |
 |---|------|--------|
-| 1 | **Authenticate** | Verifies the Supabase access-token JWT locally with HS256 (`crypto.subtle`), no extra network round-trip. Rejects expired, mis-signed, wrong-`alg`, or non-`authenticated`-role tokens. |
-| 2 | **Rate limit** | Per `user_id`, via Cloudflare KV if bound, else an in-memory per-isolate fallback (best-effort only — bind KV for production). |
-| 3 | **Validate shape** | Re-implements `OrderIntent.validate_operation_shape` from the Engine's Pydantic model byte-for-byte: allowed `operation`/`side`/`order_type` enums, required fields per operation, and strict decimal-string checks (no `NaN`/`Infinity`, must be positive). |
+| 1 | **Authenticate** | Verifies HS256 JWT signature, expiry, UUID subject, `role`, exact Supabase `iss`, and `aud=authenticated`. The current implementation does not yet support asymmetric/JWKS signing keys. |
+| 2 | **Rate limit** | Per `user_id`, via KV. Production mode fails closed with HTTP 503 if `RATE_LIMIT_KV` is not bound. KV increments are best-effort under simultaneous requests; use a Durable Object/native rate-limit binding if strict atomic limits are required. |
+| 3 | **Validate shape** | Requires JSON, caps the request body at 16 KiB, requires an object payload, and validates operation-specific fields and finite positive decimal strings. |
 | 4 | **Authorize ownership** | Looks up `account_id` directly in `public.trading_accounts` via the Supabase REST API with the service-role key (read-only) and confirms it belongs to the JWT's `user_id`, `is_active = true`, and `liquidation_status = 'active'`. The client's claimed `user_id` is **always discarded** — the JWT subject wins. |
 | 5 | **Forward** | Sends the validated, server-rebuilt intent to `POST {ENGINE_BASE_URL}/internal/v1/order-intents` with the `X-Worker-Token` secret header, an 8s timeout, and relays the Engine's status/body verbatim. |
 
@@ -73,7 +73,7 @@ trustmoney-order-worker/
 
 ## پیش‌نیازها
 
-- Node.js نسخه ۱۸ یا بالاتر
+- Node.js نسخه ۲۲ (برای اجرای تست و CI)
 - یک اکانت Cloudflare (برای Workers + در صورت نیاز KV)
 - دسترسی به پروژه‌ی Supabase همین سیستم (`trustmoney_tm`)
 - مقدار `worker_token` که در زمان راه‌اندازی موتور پایتون (پارامتر `worker_token` در `create_app(...)`) ست شده
@@ -97,7 +97,7 @@ npm install
 |---|---|
 | `ENGINE_BASE_URL` | آدرسی که موتور پایتون پشتش دیپلوی شده (ترجیحاً پشت یک شبکه‌ی خصوصی/Cloudflare Tunnel، **نه** یک آدرس عمومی بدون محدودیت) |
 | `SUPABASE_URL` | Supabase Dashboard → Project Settings → API → **Project URL** |
-| `ALLOWED_ORIGIN` | دامنه‌ای که اپ فلاتر (نسخه‌ی وب، اگر دارید) ازش سرو می‌شه؛ برای اپ موبایل صرفاً native، می‌تونه `*` بمونه |
+| `ALLOWED_ORIGIN` | فهرست Originهای دقیق و مجاز، با کاما جداشده؛ برای اپ native می‌تواند خالی باشد. مقدار `*` پشتیبانی نمی‌شود. |
 
 ### ۳) ست کردن سکرت‌ها (هرگز داخل `wrangler.toml` یا گیت نرن)
 
@@ -133,13 +133,13 @@ npm run deploy
 
 بعد از دیپلوی، آدرس نهایی چیزی شبیه `https://trustmoney-order-worker.<your-subdomain>.workers.dev` می‌شه. این آدرس رو در تنظیمات اپ فلاتر به‌عنوان base URL سفارش‌ها قرار بده (مسیر: `POST /v1/order-intents`).
 
-### ۶) (اختیاری، توصیه‌شده برای تولید) فعال‌سازی Rate-Limit مشترک با KV
+### ۶) فعال‌سازی الزامی Rate-Limit برای Production
 
 ```bash
 wrangler kv:namespace create RATE_LIMIT_KV
 ```
 
-خروجیِ `id` رو داخل `wrangler.toml` در بخش کامنت‌شده‌ی `[[kv_namespaces]]` بگذار و کامنتش رو بردار.
+خروجیِ `id` را در بخش `[[kv_namespaces]]` قرار بده و کامنت را بردار. در حالت `APP_ENV = "production"` نبودن این binding باعث پاسخ 503 می‌شود. KV شمارنده را تقریبی نگه می‌دارد و برای محدودیت اتمیک در بار هم‌زمان، Durable Object یا Rate Limiting binding لازم است.
 
 ---
 
@@ -190,3 +190,26 @@ curl -X POST https://<your-worker>.workers.dev/v1/order-intents \
 ## لایسنس و مالکیت
 
 این Worker بخشی از زیرساخت پروژه‌ی **TrustMoney** است و مستقل از ریپوی موتور (`trustmoney_engine_v3`) نگه‌داری می‌شه؛ قرارداد بین این دو، مستندسازی‌شده در بخش «What it actually does» بالاست و باید هم‌زمان با تغییرات `OrderIntent` در موتور به‌روزرسانی بشه.
+
+---
+
+## وضعیت آماده‌سازی و Gateهای قبل از Production
+
+این شاخه برای سخت‌سازی و تست پیش‌تولید است؛ به معنی انتشار یا تأیید Production نیست.
+
+- [x] محدودسازی CORS به Originهای دقیق و رد Origin ناشناخته
+- [x] محدودیت اندازه بدنه به 16 KiB و الزام `application/json`
+- [x] اعتبارسنجی JWT شامل امضا، انقضا، subject، issuer و audience
+- [x] ردکردن مقادیر Decimal غیرمتناهی یا غیرمثبت
+- [x] Fail-closed برای نبود KV در `APP_ENV=production`
+- [x] تست‌های واحد برای احراز هویت، CORS، اعتبارسنجی payload، مالکیت حساب و فوروارد
+- [x] GitHub Actions برای TypeScript typecheck و unit tests
+- [ ] اجرای CI سبز و اصلاح هر خطای احتمالی
+- [ ] تأیید الگوریتم واقعی امضای JWT در پروژه `trustmoney_tm`
+- [ ] اگر پروژه از signing key نامتقارن استفاده می‌کند، پیاده‌سازی و تست JWKS؛ نسخه فعلی فقط HS256 را می‌پذیرد
+- [ ] ایجاد KV namespace واقعی و ثبت ID آن در Wrangler
+- [ ] جایگزینی مقادیر نمونه با Engine URL و Flutter Web Origin واقعی
+- [ ] تنظیم سه Secret در Cloudflare؛ هرگز در Git قرار نگیرند
+- [ ] تست سرتاسری با Engine مستقرشده و بررسی سفارش در Supabase/SQLite
+
+**محدودیت مهم:** تست‌های این مخزن شبیه‌سازی‌شده‌اند و Engine یا Supabase واقعی را فراخوانی نمی‌کنند. تا زمان استقرار Engine، تست end-to-end ممکن نیست. همچنین KV برای شمارش درخواست‌های هم‌زمان تضمین اتمیک نمی‌دهد؛ در صورت نیاز به سقف دقیق باید از Durable Object یا Rate Limiting binding استفاده شود.
