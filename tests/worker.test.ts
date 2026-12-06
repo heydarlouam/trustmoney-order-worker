@@ -426,6 +426,26 @@ test("returns 503 when the Supabase JWKS request times out", async () => {
   assert.deepEqual(await response.json(), { error: "authentication_service_unavailable" });
 });
 
+test("returns 503 for malformed JWKS key entries", async () => {
+  const token = await makeToken();
+  const malformedEnv = { ...env, SUPABASE_URL: `${SUPABASE_URL}/jwks-malformed-entry-test` };
+  globalThis.fetch = (async () => new Response(JSON.stringify({ keys: [null] }), { status: 200 })) as typeof fetch;
+  const response = await worker.fetch(request(token), malformedEnv);
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "authentication_service_unavailable" });
+});
+
+test("returns 503 when the published JWKS contains unusable signing key material", async () => {
+  const token = await makeToken();
+  const jwk = await publicJwkPromise;
+  const malformedEnv = { ...env, SUPABASE_URL: `${SUPABASE_URL}/jwks-invalid-key-material-test` };
+  const invalidJwk = { ...jwk, x: "!" };
+  globalThis.fetch = (async () => new Response(JSON.stringify({ keys: [invalidJwk] }), { status: 200 })) as typeof fetch;
+  const response = await worker.fetch(request(token), malformedEnv);
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "authentication_service_unavailable" });
+});
+
 test("keeps invalid JWTs as 401 when JWKS retrieval succeeds", async () => {
   const token = await makeToken({ exp: Math.floor(Date.now() / 1000) - 10 });
   const jwk = await publicJwkPromise;
