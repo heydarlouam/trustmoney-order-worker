@@ -167,7 +167,7 @@ This stage does not claim live Engine end-to-end execution. Engine V3 has not ye
 - JWKS network errors, non-success HTTP responses, invalid JSON, malformed key-set payloads, and unsupported/empty key sets are treated as authentication infrastructure failures.
 - Authentication infrastructure failures return HTTP 503 with the English error identifier `authentication_service_unavailable`; they are no longer misreported as invalid user credentials.
 - Invalid, expired, malformed, wrongly signed, or unknown-key JWTs continue to return HTTP 401 when JWKS retrieval itself succeeds.
-- Added deterministic tests for JWKS HTTP failure, JWKS timeout, and invalid-token classification.
+- Added deterministic tests for JWKS HTTP failure, JWKS timeout, malformed key entries, unusable published signing-key material, and invalid-token classification.
 - Corrected README's account-ownership explanation and documented actual status semantics.
 - Lockfile audit: this repository has no committed npm lockfile. CI therefore remains on `npm install`; switching to `npm ci` without a committed lockfile would fail. A lockfile must be generated and reviewed in a Node 22 environment before making installation reproducible.
 - Production URL/secrets, Cloudflare runtime checks, Engine end-to-end tests, network access hardening, observability and secret rotation remain deployment/operations gates; they are not claimed complete in this stage.
