@@ -77,7 +77,7 @@ The following secrets must be set directly in Cloudflare and must never be commi
 - [ ] Configure the two Cloudflare secrets.
 - [ ] Deploy Engine V3 and confirm its worker-token configuration.
 - [ ] Deploy the Worker and verify the Durable Object migration in Cloudflare.
-- [ ] Run live concurrent requests against the deployed Worker/DO and verify 20 allowed / 21st rejected.
+- [ ] **At deployment time:** run the live Cloudflare Runtime verification for the Durable Object, including concurrent requests (20 allowed, 21st rejected), fixed-window rollover, and per-user isolation. This test is intentionally deferred until the deployment phase; do not deploy solely to run it now.
 - [ ] Run end-to-end place, modify, cancel, and close order tests against the deployed Engine.
 - [ ] Review Engine network protection (Cloudflare Access or mTLS).
 - [ ] Define secret rotation and structured operational logging/alerting.
@@ -95,4 +95,4 @@ The following secrets must be set directly in Cloudflare and must never be commi
 
 **The strict rate-limit implementation, source-level tests, and CI validation are complete.** The successful CI run [47702676886](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47702676886) passed TypeScript typecheck, all 13 unit tests, and Wrangler dry-run bundle plus Durable Object migration validation. The tested implementation commit was `7025ad6ba40426a204b05ef70e91c44b55a40fac`.
 
-Production readiness is not claimed. A real Cloudflare runtime test and the other Production gates above remain outstanding.
+Production readiness is not claimed. A real Cloudflare runtime test is explicitly deferred to the deployment phase, as recorded in the Production checklist above. The other Production gates also remain outstanding.
