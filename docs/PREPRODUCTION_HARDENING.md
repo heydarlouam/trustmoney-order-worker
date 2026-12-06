@@ -107,12 +107,14 @@ The only Worker secret required for this gateway must be set directly in Cloudfl
 - Added/updated tests proving the JWT identity wins, no Supabase REST trading-table request is made, and Engine authorization/account-state responses are passed through.
 - Updated README, local configuration template, Wrangler comments, this report, and PR #1 description.
 
-Verification for code commit `0ffe2bbec4208fa852c5b158cf068a260c0d6905`:
+Implementation commit `5057687dfab9343507b0f14ad058ac8316c9d3d3` introduced the removal of the Worker-side Supabase account authorization lookup. Follow-up test coverage was added in `825192472d0f7184ff5b0f9ae614ec52dbe7b644`, and the final identity-forwarding test adjustment is `0ffe2bbec4208fa852c5b158cf068a260c0d6905`.
+
+Verification for the final code/test state at `0ffe2bbec4208fa852c5b158cf068a260c0d6905`:
 - GitHub Actions run [47704631522](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47704631522): passed.
 - GitHub Actions run [47704637492](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47704637492): passed.
-- TypeScript typecheck, 13 unit tests, and Wrangler dry-run/migration validation all passed.
+- TypeScript typecheck, all 13 unit tests, and Wrangler dry-run/migration validation passed.
 
-The documentation-only commit `b67ec392574165192fc013a2d4b20e08d7f3e880` also passed CI in run [47704670440](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47704670440).
+Documentation follow-ups `b67ec392574165192fc013a2d4b20e08d7f3e880` and `c24bac6022bba45ae40592b46dcbce1891e552f6` also passed CI; the latest report commit was verified by runs [47704772472](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47704772472) and [47704776586](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47704776586).
 
 ## 8. Overall completion decision
 
