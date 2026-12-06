@@ -392,24 +392,36 @@ test("does not retry Engine transport failures and marks acceptance as unknown",
 
 test("returns 503 when the Supabase JWKS endpoint is unavailable", async () => {
   const token = await makeToken();
-  globalThis.fetch = (async () => new Response("unavailable", { status: 503 })) as typeof fetch;
-  const response = await worker.fetch(request(token), env);
+  // Use a distinct URL so the module-level JWKS cache cannot bypass this outage test.
+  const outageEnv = { ...env, SUPABASE_URL: `${SUPABASE_URL}/jwks-http-outage-test` };
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    assert.equal(String(input), `${outageEnv.SUPABASE_URL}/auth/v1/.well-known/jwks.json`);
+    return new Response("unavailable", { status: 503 });
+  }) as typeof fetch;
+  const response = await worker.fetch(request(token), outageEnv);
   assert.equal(response.status, 503);
   assert.deepEqual(await response.json(), { error: "authentication_service_unavailable" });
 });
 
 test("returns 503 when the Supabase JWKS request times out", async () => {
   const token = await makeToken();
+  // Force a cache miss; the mock models AbortSignal even if it is already aborted.
+  const timeoutEnv = { ...env, SUPABASE_URL: `${SUPABASE_URL}/jwks-timeout-test` };
   globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
     return await new Promise<Response>((_resolve, reject) => {
-      init?.signal?.addEventListener("abort", () => {
+      const abort = () => {
         const error = new Error("The operation was aborted");
         error.name = "AbortError";
         reject(error);
-      }, { once: true });
+      };
+      if (init?.signal?.aborted) {
+        abort();
+      } else {
+        init?.signal?.addEventListener("abort", abort, { once: true });
+      }
     });
   }) as typeof fetch;
-  const response = await worker.fetch(request(token), env);
+  const response = await worker.fetch(request(token), timeoutEnv);
   assert.equal(response.status, 503);
   assert.deepEqual(await response.json(), { error: "authentication_service_unavailable" });
 });
