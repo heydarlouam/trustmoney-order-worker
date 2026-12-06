@@ -4,19 +4,13 @@
  * Sits between the Flutter client and the Python Engine's internal API.
  *
  *   Flutter  --(Supabase JWT)-->  THIS WORKER  --(X-Worker-Token)-->  Engine
- *                                      |
- *                                      +--(service_role, read-only)--> Supabase
  *
  * Responsibilities (and ONLY these — see "Non-goals" below):
  *   1. Authenticate the caller (verify the Supabase access-token JWT).
- *   2. Authorize the caller (the account_id in the request must belong to
- *      the authenticated user_id — looked up directly in Supabase, never
- *      trusted from the client body).
- *   3. Validate the order-intent shape against the EXACT same rules the
- *      Engine's Pydantic model enforces (so a bad request fails fast at the
- *      edge instead of burning an Engine round-trip).
- *   4. Rate-limit per user to blunt accidental/abusive hammering.
- *   5. Forward the validated intent to the Engine with the worker secret,
+ *   2. Derive user identity exclusively from the verified JWT subject.
+ *   3. Validate the basic order-intent shape before forwarding.
+ *   4. Rate-limit per authenticated user to blunt accidental/abusive hammering.
+ *   5. Forward the intent to the Engine with the worker secret,
  *      and relay the Engine's response back verbatim.
  *
  * Non-goals (enforced, not just documented):
@@ -32,7 +26,6 @@ export interface Env {
   ENGINE_BASE_URL: string; // e.g. https://engine.internal.trustmoney.example
   ENGINE_WORKER_TOKEN: string; // secret; must match the Engine's `worker_token`
   SUPABASE_URL: string; // e.g. https://jjzrgbbobhpjjduegeal.supabase.co
-  SUPABASE_SERVICE_ROLE_KEY: string; // secret; server-side only, bypasses RLS
   ALLOWED_ORIGIN?: string; // Comma-separated exact origins; omit for native-only clients
   RATE_LIMITER?: DurableObjectNamespace;
   APP_ENV?: "development" | "production";
@@ -271,45 +264,10 @@ async function verifySupabaseJwt(token: string, supabaseUrl: string): Promise<Su
   return claims;
 }
 
-// ---------------------------------------------------------------------------
-// Account ownership check — the client's `account_id` is never trusted on
-// its own. We look it up in Supabase with the service-role key (read-only
-// here) and confirm it belongs to the JWT's user_id, is active, and is not
-// mid/post-liquidation.
-// ---------------------------------------------------------------------------
-
-interface TradingAccountRow {
-  id: string;
-  user_id: string;
-  is_active: boolean;
-  liquidation_status: "active" | "liquidating" | "liquidated";
-}
-
-async function fetchOwnedActiveAccount(
-  env: Env,
-  userId: string,
-  accountId: string
-): Promise<TradingAccountRow | null> {
-  const url =
-    `${env.SUPABASE_URL}/rest/v1/trading_accounts` +
-    `?select=id,user_id,is_active,liquidation_status` +
-    `&id=eq.${encodeURIComponent(accountId)}` +
-    `&user_id=eq.${encodeURIComponent(userId)}` +
-    `&limit=1`;
-
-  const res = await fetch(url, {
-    headers: {
-      apikey: env.SUPABASE_SERVICE_ROLE_KEY,
-      authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
-      accept: "application/json",
-    },
-  });
-  if (!res.ok) {
-    throw new Error(`supabase_account_lookup_failed_${res.status}`);
-  }
-  const rows = (await res.json()) as TradingAccountRow[];
-  return rows[0] ?? null;
-}
+// The Worker authenticates the end user and forwards the verified JWT
+// subject as user_id. Account ownership, account state, and order identity
+// are authoritative Engine responsibilities; this gateway does not query
+// trading tables or carry a Supabase service-role credential.
 
 // ---------------------------------------------------------------------------
 // Strict per-user rate limiting.
@@ -615,27 +573,12 @@ export default {
       return json({ error: shapeError }, 422, corsHeaders(request, env));
     }
 
-    // 4) Authorization: the body's user_id is NEVER taken from the client.
-    //    It is always the JWT subject. The account_id the client claims
-    //    must resolve to an active, non-liquidated account owned by that user.
-    let account: TradingAccountRow | null;
-    try {
-      account = await fetchOwnedActiveAccount(env, userId, body.account_id as string);
-    } catch {
-      return json({ error: "ownership_check_unavailable" }, 503, corsHeaders(request, env));
-    }
-    if (!account) {
-      return json({ error: "account_not_found_or_not_owned" }, 403, corsHeaders(request, env));
-    }
-    if (!account.is_active || account.liquidation_status !== "active") {
-      return json({ error: "account_not_tradable" }, 409, corsHeaders(request, env));
-    }
-
-    // 5) Build the exact intent the Engine expects and forward it.
+    // 4) Build the Engine intent. The client cannot choose the user identity:
+    //    the verified JWT subject always overrides any body-supplied user_id.
+    //    Account ownership and tradability are validated authoritatively by Engine.
     const intent = dropUndefined({
       ...body,
-      user_id: userId, // server-derived, overrides anything the client sent
-      account_id: account.id,
+      user_id: userId,
     });
 
     const engineResponse = await forwardToEngine(env, intent);
