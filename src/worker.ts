@@ -124,7 +124,7 @@ function corsHeaders(request: Request, env: Env): HeadersInit {
 function isPositiveDecimalString(value: unknown): value is string {
   if (typeof value !== "string" || value.trim() === "") return false;
   const normalized = value.trim();
-  const match = /^\\+?(?:(\\d+(?:\\.\\d*)?)|(\\.\\d+))(?:[eE][+-]?\\d+)?$/.exec(normalized);
+  const match = /^\+?(?:(\d+(?:\.\d*)?)|(\.\d+))(?:[eE][+-]?\d+)?$/.exec(normalized);
   if (!match) return false;
   const mantissa = (match[1] ?? match[2] ?? "").replace(".", "");
   return /[1-9]/.test(mantissa);
