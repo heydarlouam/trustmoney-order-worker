@@ -219,6 +219,7 @@ curl -X POST https://<your-worker>.workers.dev/v1/order-intents \
 - [x] تعریف SQLite-backed Durable Object و migration در Wrangler؛ ساخت namespace هنگام Deploy
 - [ ] جایگزینی مقادیر نمونه با Engine URL و Flutter Web Origin واقعی
 - [ ] تنظیم دو Secret در Cloudflare؛ هرگز در Git قرار نگیرند
+- [ ] **هنگام Deploy:** تست زنده Durable Object در Cloudflare؛ ارسال درخواست‌های هم‌زمان (۲۰ مجاز و درخواست ۲۱ رد شود)، بررسی شروع پنجره جدید و استقلال شمارنده کاربران. این تست عمداً تا مرحله Deploy به تعویق افتاده و برای اجرای آن اکنون Deploy نمی‌کنیم.
 - [ ] تست سرتاسری با Engine مستقرشده و بررسی سفارش در Supabase/SQLite
 
-**محدودیت مهم:** تست‌های این مخزن شبیه‌سازی‌شده‌اند و Engine یا Supabase واقعی را فراخوانی نمی‌کنند. تا زمان استقرار Engine، تست end-to-end ممکن نیست. تست‌های Rate Limiter در محیط Node با mock از SQLite statement اجرا می‌شوند؛ صحت رفتار در runtime واقعی Cloudflare هنوز نیازمند اجرای محلی با Wrangler/Miniflare و سپس تست پس از Deploy است.
+**محدودیت مهم:** تست‌های این مخزن شبیه‌سازی‌شده‌اند و Engine یا Supabase واقعی را فراخوانی نمی‌کنند. تا زمان استقرار Engine، تست end-to-end ممکن نیست. تست‌های Rate Limiter در محیط Node با mock از SQLite statement اجرا می‌شوند؛ صحت رفتار در Runtime واقعی Cloudflare باید در مرحله Deploy با تست زنده تأیید شود؛ این مورد در چک‌لیست Deploy ثبت شده و عمداً به همان مرحله موکول شده است.
