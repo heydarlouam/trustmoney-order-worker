@@ -142,3 +142,19 @@ Verification for commit 9e810ab32d177a909e7d2f934b9f43e3ce9405a1:
 - The workflow completed with conclusion success.
 
 This stage does not claim live Engine end-to-end execution. Engine V3 has not yet been deployed to a reachable production URL, and Cloudflare runtime verification remains deferred to the deployment stage.
+
+
+## 10. Stage 3 — Engine timeout, transport failure, and duplicate-delivery semantics
+
+**Completed on the preproduction branch; CI verification is recorded after the run.**
+
+- The Worker makes one Engine POST attempt per incoming client request. It does not automatically retry the order-intent POST after a timeout, abort, or transport failure.
+- An aborted or rejected fetch is an ambiguous outcome: Engine may have received and durably accepted the request before the connection failed. The Worker therefore returns HTTP 502 with an explicit unknown-outcome error, the original `request_id`, and `retry_with_same_request_id: true`.
+- Timeout response identifier: `engine_timeout_outcome_unknown`.
+- Transport response identifier: `engine_unreachable_outcome_unknown`.
+- A client retry must reuse the exact same `request_id` and identical order-intent payload. It must not create a new request ID merely because the previous response was lost.
+- Engine V3's `SQLiteStore.accept_request` stores a durable receipt keyed by `request_id`. Repeating the same ID, user, operation, and payload returns the original acceptance response; reusing the ID with a different identity or payload is rejected. This is the idempotency boundary; the Worker does not attempt to implement a second receipt store.
+- Deterministic unit tests verify both timeout and transport-failure response semantics and assert exactly one Engine call in each case.
+- No automatic retry/backoff, request replay cache, Supabase change, Engine API change, or Cloudflare deployment was introduced.
+
+**Important client behavior:** treat HTTP 502 with `outcome=unknown` as “acceptance not confirmed,” not as proof that the order was rejected. If retrying, resend the exact original intent with its original `request_id`.
