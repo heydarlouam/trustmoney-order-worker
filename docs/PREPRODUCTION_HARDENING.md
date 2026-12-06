@@ -8,7 +8,7 @@
 
 ## 1. Scope and architecture
 
-This Worker is only the order-intent gateway between Flutter and TrustMoney Engine. It is not a deposit/withdrawal gateway and does not own trading calculations or trading persistence. It authenticates requests, validates order intents, checks account ownership, rate-limits authenticated users, and forwards accepted intents to Engine.
+This Worker is only the order-intent gateway between Flutter and TrustMoney Engine. It is not a deposit/withdrawal gateway and does not own trading calculations or trading persistence. It authenticates requests, derives user identity from the verified JWT subject, performs bounded shape validation, rate-limits authenticated users, and forwards order intents to Engine. Engine owns account/order authorization and trading decisions.
 
 No Supabase schema/table changes were made. No production secrets were added to Git. No merge or Cloudflare deployment was performed.
 
@@ -27,11 +27,13 @@ No Supabase schema/table changes were made. No production secrets were added to 
 - Checks `alg`, `kid`, signature, `exp`, optional `nbf`, UUID `sub`, `role=authenticated`, exact issuer, and authenticated audience.
 - Caches JWKS for five minutes and refreshes once for an unknown `kid`.
 
-### Account ownership and Engine forwarding
-- Reads `trading_accounts` through Supabase REST using the server-side service-role key.
-- Requires account ID and JWT subject to match, account to be active, and liquidation status to be `active`.
-- Discards client-supplied `user_id`; forwarded identity comes from JWT `sub`.
-- Forwards the rebuilt intent to Engine using `X-Worker-Token` with an 8-second timeout.
+### Identity boundary and Engine forwarding
+- Verifies the end-user JWT and derives `user_id` exclusively from the verified JWT `sub` claim.
+- Discards any client-supplied `user_id`; it cannot override the verified identity.
+- Does not query `trading_accounts` or any other trading table.
+- Does not carry or use a Supabase service-role key.
+- Forwards the request's `account_id` and the JWT-derived `user_id` to Engine using `X-Worker-Token` with an 8-second timeout.
+- Engine owns account bootstrap, user/account identity matching, account-state checks, order ownership checks, and all trading decisions.
 
 ### Strict rate limiting
 - Policy remains **20 requests per authenticated user per fixed 10-second window**.
@@ -46,7 +48,7 @@ No Supabase schema/table changes were made. No production secrets were added to 
 
 ## 3. Tests and CI
 
-The unit suite covers the existing authentication, CORS, payload, ownership, forwarding, inactive-account, oversized-body, and production fail-closed paths, plus:
+The unit suite covers authentication, CORS, payload validation, JWT-derived identity forwarding, Engine error pass-through, oversized-body handling, and production fail-closed rate limiting, plus:
 1. A 50-call concurrent limiter exercise: exactly 20 allowed and 30 rejected.
 2. Fixed-window rollover.
 3. Per-user counter isolation.
@@ -67,9 +69,10 @@ The following Production values remain placeholders and must be configured only 
 - `SUPABASE_URL`
 - `ALLOWED_ORIGIN`
 
-The following secrets must be set directly in Cloudflare and must never be committed:
+The only Worker secret required for this gateway must be set directly in Cloudflare and must never be committed:
 - `ENGINE_WORKER_TOKEN`
-- `SUPABASE_SERVICE_ROLE_KEY`
+
+`SUPABASE_URL` remains a non-secret variable used only to fetch public JWKS verification keys.
 
 ## 5. Production gates still open
 
@@ -85,7 +88,8 @@ The following secrets must be set directly in Cloudflare and must never be commi
 ## 6. Operational constraints
 
 - Order Worker remains trading-orders-only; deposits and withdrawals are outside its scope.
-- Supabase is read-only from this Worker for account ownership lookup.
+- Supabase is used only as the source of public JWKS for JWT verification; the Worker performs no Supabase REST data access.
+- No Supabase service-role credential is present in Worker code, local secret templates, or deployment configuration.
 - Engine remains the sole trading and financial calculation authority.
 - No new Supabase tables or migrations are required.
 - No Cloudflare deployment, production configuration change, PR merge, or change to `main` was performed.
