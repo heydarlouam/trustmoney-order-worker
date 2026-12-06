@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
-import worker from "../src/worker";
+import worker, { UserRateLimiter } from "../src/worker";
 
 const USER_ID = "11111111-1111-4111-8111-111111111111";
 const ACCOUNT_ID = "22222222-2222-4222-8222-222222222222";
@@ -71,6 +71,32 @@ const env = {
   SUPABASE_SERVICE_ROLE_KEY: "service-role-test-key",
   ALLOWED_ORIGIN: "https://app.test.invalid",
 };
+
+
+function createMockLimiterState() {
+  let windowStart: number | null = null;
+  let count = 0;
+  return {
+    storage: {
+      sql: {
+        exec(query: string, ...values: unknown[]) {
+          if (query.includes("CREATE TABLE")) return { toArray: () => [] };
+          assert.match(query, /INSERT INTO rate_limit_counter/);
+          const requestedWindow = Number(values[0]);
+          const maximum = Number(values[1]);
+          if (windowStart !== requestedWindow) {
+            windowStart = requestedWindow;
+            count = 1;
+            return { toArray: () => [{ request_count: count }] };
+          }
+          if (count >= maximum) return { toArray: () => [] };
+          count += 1;
+          return { toArray: () => [{ request_count: count }] };
+        },
+      },
+    },
+  };
+}
 
 const originalFetch = globalThis.fetch;
 beforeEach(async () => {
@@ -204,7 +230,26 @@ test("rejects a request body larger than 16 KiB", async () => {
   assert.equal(response.status, 413);
 });
 
-test("fails closed in production when the shared rate-limit KV is absent", async () => {
+test("Durable Object allows exactly 20 concurrent requests in one user window", async () => {
+  const state = createMockLimiterState() as unknown as DurableObjectState;
+  const limiter = new UserRateLimiter(state);
+  const results = await Promise.all(
+    Array.from({ length: 50 }, () => limiter.check(100_000))
+  );
+  assert.equal(results.filter((result) => result.allowed).length, 20);
+  assert.equal(results.filter((result) => !result.allowed).length, 30);
+});
+
+test("Durable Object resets the fixed window and isolates separate users", () => {
+  const firstUser = new UserRateLimiter(createMockLimiterState() as unknown as DurableObjectState);
+  const secondUser = new UserRateLimiter(createMockLimiterState() as unknown as DurableObjectState);
+  for (let i = 0; i < 20; i += 1) assert.equal(firstUser.check(100_000).allowed, true);
+  assert.equal(firstUser.check(100_000).allowed, false);
+  assert.equal(firstUser.check(110_000).allowed, true);
+  assert.equal(secondUser.check(100_000).allowed, true);
+});
+
+test("fails closed in production when the Durable Object binding is absent", async () => {
   const token = await makeToken();
   const productionEnv = { ...env, APP_ENV: "production" as const };
   const response = await worker.fetch(request(token), productionEnv);
