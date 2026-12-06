@@ -37,7 +37,7 @@ sequenceDiagram
 ### این ورکر چیکار **نمی‌کنه** (عمدی)
 
 - هیچ درخواست **deposit / withdraw** رو قبول نمی‌کنه — طبق معماریِ خودِ پروژه (`docs/`), واریز و برداشت فقط باید از مسیر Supabase مستقیم انجام بشه، نه از این Worker.
-- هیچ داده‌ای را خودش ذخیره نمی‌کنه؛ کاملاً stateless هست (به‌جز شمارنده‌ی rate-limit).
+- هیچ داده معاملاتی یا مالی را ذخیره نمی‌کند؛ فقط شمارنده‌ی Rate Limit را در SQLite داخلی Durable Object نگه می‌دارد.
 - به SQLite یا منطق معاملاتی دسترسی نداره؛ فقط یک gateway اعتبارسنج و فورواردکننده‌ست.
 
 ---
@@ -47,7 +47,7 @@ sequenceDiagram
 | # | Step | Detail |
 |---|------|--------|
 | 1 | **Authenticate** | Verifies ES256 (P-256) JWT signatures against Supabase's `/auth/v1/.well-known/jwks.json`, including `kid` selection, expiry, optional `nbf`, UUID subject, `role`, exact Supabase `iss`, and `aud=authenticated`. Public verification keys are cached in-memory for five minutes and refreshed once when an unknown `kid` is seen. |
-| 2 | **Rate limit** | Per `user_id`, via KV. Production mode fails closed with HTTP 503 if `RATE_LIMIT_KV` is not bound. KV increments are best-effort under simultaneous requests; use a Durable Object/native rate-limit binding if strict atomic limits are required. |
+| 2 | **Rate limit** | Strict per-user fixed window: 20 requests per 10 seconds. A SQLite-backed Durable Object is selected by authenticated `user_id`; one atomic SQLite UPSERT enforces the limit across concurrent requests. Missing production binding fails closed with HTTP 503. |
 | 3 | **Validate shape** | Requires JSON, caps the request body at 16 KiB, requires an object payload, and validates operation-specific fields and finite positive decimal strings. |
 | 4 | **Authorize ownership** | Looks up `account_id` directly in `public.trading_accounts` via the Supabase REST API with the service-role key (read-only) and confirms it belongs to the JWT's `user_id`, `is_active = true`, and `liquidation_status = 'active'`. The client's claimed `user_id` is **always discarded** — the JWT subject wins. |
 | 5 | **Forward** | Sends the validated, server-rebuilt intent to `POST {ENGINE_BASE_URL}/internal/v1/order-intents` with the `X-Worker-Token` secret header, an 8s timeout, and relays the Engine's status/body verbatim. |
@@ -131,13 +131,17 @@ npm run deploy
 
 بعد از دیپلوی، آدرس نهایی چیزی شبیه `https://trustmoney-order-worker.<your-subdomain>.workers.dev` می‌شه. این آدرس رو در تنظیمات اپ فلاتر به‌عنوان base URL سفارش‌ها قرار بده (مسیر: `POST /v1/order-intents`).
 
-### ۶) فعال‌سازی الزامی Rate-Limit برای Production
+### ۶) Rate Limit اتمیک
 
-```bash
-wrangler kv:namespace create RATE_LIMIT_KV
-```
+Rate Limit با یک SQLite-backed Durable Object در `wrangler.toml` تعریف شده است. Binding با نام `RATE_LIMITER` و migration کلاس `UserRateLimiter` همراه Worker منتشر می‌شود؛ ساخت KV namespace یا ثبت شناسه‌ی دستی لازم نیست.
 
-خروجیِ `id` را در بخش `[[kv_namespaces]]` قرار بده و کامنت را بردار. در حالت `APP_ENV = "production"` نبودن این binding باعث پاسخ 503 می‌شود. KV شمارنده را تقریبی نگه می‌دارد و برای محدودیت اتمیک در بار هم‌زمان، Durable Object یا Rate Limiting binding لازم است.
+- کلید هویت: شناسه‌ی کاربر تأییدشده از JWT (`sub`)
+- سیاست: حداکثر ۲۰ درخواست در هر پنجره‌ی ثابت ۱۰ ثانیه‌ای
+- ذخیره‌سازی: SQLite داخلی Durable Object؛ یک UPSERT اتمیک هم‌زمان شمارنده را افزایش و تصمیم مجاز/رد را برمی‌گرداند.
+- نبود Binding در Production: پاسخ 503 و عدم ارسال سفارش به Engine
+- پاسخ سقف پرشده: HTTP 429
+
+در محیط محلی، اگر Binding به‌صورت محلی اجرا نشود، فقط fallback حافظه‌ای برای توسعه وجود دارد؛ این fallback هرگز در Production فعال نمی‌شود.
 
 ---
 
@@ -176,8 +180,8 @@ curl -X POST https://<your-worker>.workers.dev/v1/order-intents \
 
 | اولویت | مورد باقی‌مانده | وضعیت / دلیل |
 |---|---|---|
-| 🔴 بالا | Rate limit اتمیک و مقاوم در بار هم‌زمان | پیاده‌سازی فعلی KV از عملیات جداگانه‌ی `get` و `put` استفاده می‌کند و در درخواست‌های هم‌زمان تضمین اتمیک ندارد. برای سقف دقیق باید Durable Object یا قابلیت rate limiting مناسب Cloudflare بررسی و پیاده‌سازی شود. |
-| 🔴 بالا | تنظیمات واقعی Cloudflare | ساخت KV namespace و ثبت ID، تنظیم مقادیر واقعی `ENGINE_BASE_URL`، `SUPABASE_URL` و `ALLOWED_ORIGIN` هنوز انجام نشده است. |
+
+| 🔴 بالا | تنظیمات واقعی Cloudflare | تنظیم مقادیر واقعی `ENGINE_BASE_URL`، `SUPABASE_URL` و `ALLOWED_ORIGIN` هنوز انجام نشده است. Durable Object namespace از طریق Wrangler migration تعریف شده و در Deploy ساخته می‌شود. |
 | 🔴 بالا | تنظیم Secretهای Production | دو Secret با نام‌های `ENGINE_WORKER_TOKEN` و `SUPABASE_SERVICE_ROLE_KEY` باید مستقیماً در Cloudflare تنظیم شوند؛ هیچ مقداری نباید در Git قرار بگیرد. |
 | 🔴 بالا | تست End-to-End | پس از استقرار Engine V3 و پیکربندی Worker باید ثبت/ویرایش/لغو/بستن سفارش با حساب واقعی آزمایشی بررسی شود. |
 | 🟠 متوسط | محافظت مستقل مسیر Worker به Engine | بررسی Cloudflare Access یا mTLS برای افزودن لایه‌ای مستقل در کنار `X-Worker-Token`. |
@@ -204,15 +208,15 @@ curl -X POST https://<your-worker>.workers.dev/v1/order-intents \
 - [x] محدودیت اندازه بدنه به 16 KiB و الزام `application/json`
 - [x] اعتبارسنجی JWT شامل امضا، انقضا، subject، issuer و audience
 - [x] ردکردن مقادیر Decimal غیرمتناهی یا غیرمثبت
-- [x] Fail-closed برای نبود KV در `APP_ENV=production`
+- [x] Fail-closed برای نبود Durable Object binding در `APP_ENV=production`\n- [x] Rate Limit اتمیک ۲۰ درخواست در پنجره ثابت ۱۰ ثانیه با Durable Object و SQLite UPSERT\n- [x] تست‌های هم‌زمانی، مرز پنجره و جداسازی کاربران برای Rate Limiter
 - [x] تست‌های واحد برای احراز هویت، CORS، اعتبارسنجی payload، مالکیت حساب و فوروارد
 - [x] GitHub Actions برای TypeScript typecheck و unit tests
 - [x] اجرای CI سبز و اصلاح هر خطای احتمالی
 - [x] تأیید الگوریتم واقعی پروژه `trustmoney_tm`: ES256 / P-256
 - [x] پیاده‌سازی اعتبارسنجی ES256 از JWKS و تست امضا، `kid`، issuer، audience و الگوریتم
-- [ ] ایجاد KV namespace واقعی و ثبت ID آن در Wrangler
+- [x] تعریف SQLite-backed Durable Object و migration در Wrangler؛ ساخت namespace هنگام Deploy
 - [ ] جایگزینی مقادیر نمونه با Engine URL و Flutter Web Origin واقعی
 - [ ] تنظیم دو Secret در Cloudflare؛ هرگز در Git قرار نگیرند
 - [ ] تست سرتاسری با Engine مستقرشده و بررسی سفارش در Supabase/SQLite
 
-**محدودیت مهم:** تست‌های این مخزن شبیه‌سازی‌شده‌اند و Engine یا Supabase واقعی را فراخوانی نمی‌کنند. تا زمان استقرار Engine، تست end-to-end ممکن نیست. همچنین KV برای شمارش درخواست‌های هم‌زمان تضمین اتمیک نمی‌دهد؛ در صورت نیاز به سقف دقیق باید از Durable Object یا Rate Limiting binding استفاده شود.
+**محدودیت مهم:** تست‌های این مخزن شبیه‌سازی‌شده‌اند و Engine یا Supabase واقعی را فراخوانی نمی‌کنند. تا زمان استقرار Engine، تست end-to-end ممکن نیست. تست‌های Rate Limiter در محیط Node با mock از SQLite statement اجرا می‌شوند؛ صحت رفتار در runtime واقعی Cloudflare هنوز نیازمند اجرای محلی با Wrangler/Miniflare و سپس تست پس از Deploy است.
