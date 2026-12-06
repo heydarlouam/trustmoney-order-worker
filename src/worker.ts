@@ -162,6 +162,14 @@ interface SupabaseJwks {
 
 let jwksCache: { url: string; expiresAt: number; keys: SupabaseJwk[] } | null = null;
 const JWKS_CACHE_TTL_MS = 5 * 60 * 1000;
+const JWKS_FETCH_TIMEOUT_MS = 4_000;
+
+class JwksUnavailableError extends Error {
+  constructor() {
+    super("jwks_service_unavailable");
+    this.name = "JwksUnavailableError";
+  }
+}
 
 function base64UrlToUint8Array(input: string): Uint8Array {
   if (!/^[A-Za-z0-9_-]+$/.test(input)) throw new Error("malformed_base64url");
@@ -183,10 +191,26 @@ async function fetchSupabaseJwks(supabaseUrl: string, forceRefresh = false): Pro
     return jwksCache.keys;
   }
 
-  const response = await fetch(url, { headers: { accept: "application/json" } });
-  if (!response.ok) throw new Error("jwks_fetch_failed");
-  const payload = (await response.json()) as SupabaseJwks;
-  if (!payload || !Array.isArray(payload.keys)) throw new Error("invalid_jwks");
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), JWKS_FETCH_TIMEOUT_MS);
+  let payload: SupabaseJwks;
+  try {
+    const response = await fetch(url, {
+      headers: { accept: "application/json" },
+      signal: controller.signal,
+    });
+    if (!response.ok) throw new JwksUnavailableError();
+    try {
+      payload = (await response.json()) as SupabaseJwks;
+    } catch {
+      throw new JwksUnavailableError();
+    }
+  } catch {
+    throw new JwksUnavailableError();
+  } finally {
+    clearTimeout(timeout);
+  }
+  if (!payload || !Array.isArray(payload.keys)) throw new JwksUnavailableError();
 
   const keys = payload.keys.filter((key) =>
     key.kty === "EC" &&
@@ -199,7 +223,7 @@ async function fetchSupabaseJwks(supabaseUrl: string, forceRefresh = false): Pro
     typeof key.x === "string" &&
     typeof key.y === "string"
   );
-  if (keys.length === 0) throw new Error("no_supported_jwks_keys");
+  if (keys.length === 0) throw new JwksUnavailableError();
   jwksCache = { url, keys, expiresAt: Date.now() + JWKS_CACHE_TTL_MS };
   return keys;
 }
@@ -539,7 +563,10 @@ export default {
     let claims: SupabaseJwtClaims;
     try {
       claims = await verifySupabaseJwt(rawToken, env.SUPABASE_URL);
-    } catch {
+    } catch (error) {
+      if (error instanceof JwksUnavailableError) {
+        return json({ error: "authentication_service_unavailable" }, 503, corsHeaders(request, env));
+      }
       return json({ error: "invalid_or_expired_token" }, 401, corsHeaders(request, env));
     }
     const userId = claims.sub;
