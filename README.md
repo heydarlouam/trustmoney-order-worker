@@ -88,18 +88,18 @@ sequenceDiagram
 
 ## وضعیت تست آخرین نسخه ثبت‌شده
 
-آخرین commit کد و CI hardening: `ac5fb5c1b768398f695068675e82d9ad1d5b7a02`. آخرین commit مستندات: `207e0d371c2745cdf6acc335af55008fa5bfac9b`.
+آخرین commit شاخه‌ی توسعه و مستندات: `4508b15dede77b1b304652dbe15aea47b9283c7f`.
 
 - `npm ci`: passed.
 - `npm audit --audit-level=high`: passed.
 - TypeScript typecheck: passed.
-- Unit tests: passed.
+- Unit tests: **37 passed** (test source count); CI unit-test step passed.
 - Wrangler dry-run bundle: passed.
 - Durable Object migration validation: passed.
 
 CI روی commit نهایی مستندات:
-- [Push run 47731890029](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47731890029)
-- [Pull Request run 47731896201](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47731896201)
+- [Push run 47732580530](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47732580530) — queued/pending at latest check.
+- [Pull Request run 47732586013](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47732586013) — success on exact head SHA.
 
 این شواهد CI و تست واحد هستند؛ تست Cloudflare Runtime واقعی، اتصال زنده Engine یا E2E نیستند.
 ## GitHub و انتشار
