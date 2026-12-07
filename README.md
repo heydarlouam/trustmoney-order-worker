@@ -88,7 +88,7 @@ sequenceDiagram
 
 ## وضعیت تست آخرین نسخه ثبت‌شده
 
-آخرین commit شاخه `main` پس از PR #4: `16dff27ac8866c52065f44b252529d4e127998dc`.
+آخرین CI کامل و تأییدشده روی main مربوط به commit `16dff27ac8866c52065f44b252529d4e127998dc` است؛ PR #5 نیز CI مستقل موفق داشته است.
 
 - `npm ci`: passed.
 - `npm audit --audit-level=high`: passed.
@@ -105,9 +105,13 @@ CI روی commit نهایی مستندات:
 
 - [PR #1](https://github.com/heydarlouam/trustmoney-order-worker/pull/1) — merged.
 - [PR #2](https://github.com/heydarlouam/trustmoney-order-worker/pull/2) — merged.
-- PRهای #1 و #2 (کد) و #3 (همگام‌سازی مستندات) در `main` هستند؛ PR #4 برای اصلاح مستندات باز است.
-- شاخه‌های قدیمی `preproduction-hardening` و `operational-security-hardening` حذف شده‌اند؛ دو شاخه مستندات قدیمی `docs/post-merge-status-sync` و `docs/current-main-engine-contract-sync` هنوز باقی هستند.
+- [PR #3](https://github.com/heydarlouam/trustmoney-order-worker/pull/3) — merged.
+- [PR #4](https://github.com/heydarlouam/trustmoney-order-worker/pull/4) — merged.
+- [PR #5](https://github.com/heydarlouam/trustmoney-order-worker/pull/5) — merged.
+- PRهای #1 و #2 (کد) و #3، #4 و #5 (مستندات) در `main` ادغام شده‌اند.
+- شاخه‌های قدیمی `preproduction-hardening` و `operational-security-hardening` حذف شده‌اند. شاخه‌های مستندات ادغام‌شده هنوز در GitHub موجودند و باید جداگانه حذف شوند.
 - Post-merge main CI run `47737579913`: success.
+- PR #5 CI run [47737737443](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47737737443): success.
 - Deploy انجام نشده است.
 
 وضعیت بالا snapshot آخرین بازبینی مستندات است؛ پیش از هر اقدام باید SHA و وضعیت PRها دوباره بررسی شود.
