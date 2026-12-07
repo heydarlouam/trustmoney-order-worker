@@ -7,7 +7,7 @@
 [![Status](https://img.shields.io/badge/status-pre--production-yellow)]()
 
 > **وضعیت فعلی: Pre-production — هنوز Production-ready نیست.**  
-> Stageهای 1 تا 7 و سخت‌سازی‌های کد Worker در Stage 8 پیاده‌سازی و CI آن‌ها موفق شده است. محدودسازی واقعی ingress سمت Runflare، اتصال زنده، تست E2E، Merge و Deploy هنوز انجام نشده‌اند.
+> Stageهای 1 تا 7 و سخت‌سازی‌های کد Worker در Stage 8 پیاده‌سازی شده و CI روی `main` موفق است. محدودسازی واقعی ingress سمت Engine، اتصال زنده، تست E2E و Deploy هنوز انجام نشده‌اند. PRهای سخت‌سازی #1 و #2 در `main` ادغام شده‌اند.
 
 ## مرجع اصلی وضعیت و برنامه پروژه
 
@@ -27,9 +27,9 @@
 | Stage 11 — تست Durable Object در Runtime واقعی | [ ] باز |
 | Stage 12 — Logpush و Monitoring | [ ] باز |
 | Stage 13 — تنظیمات و Secret Management | [ ] باز |
-| Stage 14 — Final Review، Merge و Deploy | [ ] باز؛ نیازمند تأیید صریح |
+| Stage 14 — Final Review و Deploy کنترل‌شده | [ ] باز؛ Merge کد انجام شده، انتشار نیازمند تأیید صریح است |
 
-**یادآوری:** سخت‌سازی کد Worker به معنی Production-ready بودن نیست. ingress شبکه‌ای، E2E، idempotency سمت Engine، Runtime واقعی و کنترل‌های عملیاتی هنوز gate دارند. Merge و Deploy انجام نشده‌اند.
+**یادآوری:** سخت‌سازی کد Worker به معنی Production-ready بودن نیست. ingress شبکه‌ای، E2E، idempotency سمت Engine، Runtime واقعی و کنترل‌های عملیاتی هنوز gate دارند. PRهای #1 و #2 در `main` ادغام شده‌اند؛ Deploy انجام نشده است.
 
 سخت‌سازی CI به‌صورت cross-cutting تکمیل شده است: اجرای اجباری `npm audit --audit-level=high`، لغو runهای superseded در هر PR/branch و timeout ده‌دقیقه‌ای برای Job کیفیت.
 
@@ -88,7 +88,7 @@ sequenceDiagram
 
 ## وضعیت تست آخرین نسخه ثبت‌شده
 
-آخرین commit شاخه‌ی توسعه و مستندات: `4508b15dede77b1b304652dbe15aea47b9283c7f`.
+آخرین commit شاخه `main`: `cd4da97ae81327064be89642800cdca2e94b51b6`.
 
 - `npm ci`: passed.
 - `npm audit --audit-level=high`: passed.
@@ -98,17 +98,16 @@ sequenceDiagram
 - Durable Object migration validation: passed.
 
 CI روی commit نهایی مستندات:
-- [Push run 47732580530](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47732580530) — queued/pending at latest check.
-- [Pull Request run 47732586013](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47732586013) — success on exact head SHA.
+- [Main push CI run 47733303298](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47733303298) — success on exact `main` SHA.
 
 این شواهد CI و تست واحد هستند؛ تست Cloudflare Runtime واقعی، اتصال زنده Engine یا E2E نیستند.
 ## GitHub و انتشار
 
-- [PR #1](https://github.com/heydarlouam/trustmoney-order-worker/pull/1) — Open / Draft.
-- [PR #2](https://github.com/heydarlouam/trustmoney-order-worker/pull/2) — Open / Draft و stacked روی PR #1.
-- ترتیب Merge در آینده: ابتدا PR #1 و سپس PR #2.
-- main تغییر نکرده است.
-- Merge انجام نشده است.
+- [PR #1](https://github.com/heydarlouam/trustmoney-order-worker/pull/1) — merged.
+- [PR #2](https://github.com/heydarlouam/trustmoney-order-worker/pull/2) — merged.
+- هر دو مجموعه تغییرات در `main` هستند؛ آخرین SHA: `cd4da97ae81327064be89642800cdca2e94b51b6`.
+- شاخه‌های توسعه ادغام‌شده حذف شده‌اند؛ در آخرین بررسی فقط `main` باقی مانده است.
+- Main CI run `47733303298`: success.
 - Deploy انجام نشده است.
 
 وضعیت بالا snapshot آخرین بازبینی مستندات است؛ پیش از هر اقدام باید SHA و وضعیت PRها دوباره بررسی شود.

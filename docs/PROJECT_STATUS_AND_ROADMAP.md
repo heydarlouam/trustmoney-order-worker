@@ -57,7 +57,7 @@ Worker تنها gateway سفارشات است و endpoint داخلی Engine آن
 
 ## 3. تاریخچه کارهای انجام‌شده
 
-تمام موارد زیر در شاخه‌های توسعه و PRها پیاده‌سازی شده‌اند؛ این به معنی Merge شدن در `main` یا Deploy شدن نیست.
+تمام موارد زیر در نهایت از طریق PRهای #1 و #2 در `main` ادغام شده‌اند. ادغام کد به معنی Deploy یا Production readiness نیست.
 
 ### Stage 1 — Worker / Engine boundary
 - [x] حذف lookup مستقیم Worker از `trading_accounts`.
@@ -109,7 +109,7 @@ Worker تنها gateway سفارشات است و endpoint داخلی Engine آن
 
 ## 4. شواهد تست و وضعیت CI
 
-آخرین شواهد ثبت‌شده برای head شاخه `operational-security-hardening`:
+شواهد CI تاریخی شاخه توسعه پیش از Merge (برای سابقه):
 
 - Commit: `f05f8376b96ec045ca4d6ed64c1b6ce48633bcb4`
 - `npm ci`: تعداد 87 package نصب؛ 88 package بررسی؛ 0 vulnerability.
@@ -122,22 +122,20 @@ Worker تنها gateway سفارشات است و endpoint داخلی Engine آن
 
 **محدودیت شواهد:** این‌ها تست‌های CI، unit و bundle validation هستند؛ تست زنده Cloudflare Runtime، اتصال واقعی به Engine یا E2E با Supabase محسوب نمی‌شوند.
 
-## 5. وضعیت GitHub در آخرین بازبینی
+## 5. وضعیت GitHub پس از ادغام
 
 | مورد | وضعیت |
 |---|---|
-| `main` | دست‌نخورده؛ Merge نشده |
-| PR #1 | Open / Draft؛ base شاخه اصلی توسعه پیش‌تولید |
-| PR #2 | Open / Draft؛ stacked روی شاخه PR #1 |
-| ترتیب ادغام در آینده | ابتدا PR #1، سپس PR #2 |
-| آخرین commit کد Worker (پیش از مستندات نهایی) | `f05f8376b96ec045ca4d6ed64c1b6ce48633bcb4` |
-| Merge | انجام نشده |
+| `main` | شامل هر دو PR؛ SHA فعلی `cd4da97ae81327064be89642800cdca2e94b51b6` |
+| PR #1 | Merged — commit `515c7a5751196f3c2316f4b4272f86f98ffe5c97` |
+| PR #2 | Merged — commit `cd4da97ae81327064be89642800cdca2e94b51b6` |
+| شاخه‌های `preproduction-hardening` و `operational-security-hardening` | حذف شده؛ در آخرین بررسی فقط `main` باقی است |
+| Main CI | run [47733303298](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47733303298) موفق |
 | Cloudflare Deploy | انجام نشده |
 
-- [PR #1 — Pre-production hardening](https://github.com/heydarlouam/trustmoney-order-worker/pull/1)
-- [PR #2 — Stages 4–7](https://github.com/heydarlouam/trustmoney-order-worker/pull/2)
+PRها: [#1](https://github.com/heydarlouam/trustmoney-order-worker/pull/1) و [#2](https://github.com/heydarlouam/trustmoney-order-worker/pull/2).
 
-این اطلاعات snapshot زمان بازبینی هستند؛ قبل از هر تصمیم Merge باید وضعیت و SHAها دوباره از GitHub خوانده شوند.
+این وضعیت از GitHub در 2026-12-07 بررسی شده است؛ پیش از هر انتشار، SHA و CI باید مجدداً بررسی شوند.
 
 ## 6. نقشه راه باقی‌مانده تا Production
 
