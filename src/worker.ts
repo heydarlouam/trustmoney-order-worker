@@ -584,8 +584,23 @@ async function forwardToEngine(
         },
         body: JSON.stringify(intent),
         signal: controller.signal,
+        // The worker token is a credential: never forward it through an HTTP redirect.
+        redirect: "manual",
       }
     );
+    if (engineResponse.status >= 300 && engineResponse.status < 400) {
+      // The Engine/proxy answered, but a redirect is not an accepted order-intent result.
+      // Do not expose Location or follow it; the original request outcome is treated as unknown.
+      return json(
+        {
+          error: "engine_redirect_rejected_outcome_unknown",
+          request_id: intent.request_id,
+          outcome: "unknown",
+          retry_with_same_request_id: true,
+        },
+        502
+      );
+    }
     const text = await engineResponse.text();
     return new Response(text, {
       status: engineResponse.status,

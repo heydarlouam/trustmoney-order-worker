@@ -271,3 +271,9 @@ This verifies the code on the PR branch only. It does not claim live Cloudflare 
 ### Engine worker-token length alignment
 
 Engine V3 defines `engine_worker_token` with a minimum length of 32 characters. The Worker now enforces the same minimum at runtime and rejects shorter values with HTTP 503 `worker_configuration_invalid`, rather than forwarding a credential that Engine itself would reject at startup/configuration. Regression coverage includes blank and short values.
+
+## Stage 8 code-level hardening — Engine redirect protection
+
+The Engine request carries the shared `X-Worker-Token`. The Worker now sets Fetch `redirect: "manual"` for this outbound request, so an Engine or intermediary 3xx response cannot cause the credential-bearing POST to be followed to another URL. Any 3xx response is converted to HTTP 502 `engine_redirect_rejected_outcome_unknown`; the `Location` value is not exposed and the caller is instructed to retry only with the same `request_id`. This preserves the no-automatic-retry and unknown-outcome contract.
+
+A regression test asserts manual redirect mode, exactly one Engine fetch, no request to the redirect destination, and the unknown-outcome response. CI verification is pending.

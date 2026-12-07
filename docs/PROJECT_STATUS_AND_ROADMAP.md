@@ -377,3 +377,14 @@ A direct read of Engine V3 `main` `src/trustmoney_engine/config.py` confirmed `e
 - Dependency audit in CI: 0 vulnerabilities.
 
 This is PR-branch verification; no live Cloudflare Runtime, Engine E2E, merge, or deployment is claimed.
+
+
+## Stage 8 code-level hardening — prevent credential forwarding on redirects
+
+- [x] Set `redirect: "manual"` on the credential-bearing Engine POST.
+- [x] Reject all Engine 3xx responses without following or exposing `Location`.
+- [x] Report an unknown outcome and require any retry to reuse the same request ID.
+- [x] Add a regression test asserting one outbound request and no redirect-target request.
+- [ ] Verify the implementation commit with CI before closing this code-level item.
+
+This is independent of Runflare ingress configuration. It does not replace private-origin or Access enforcement.

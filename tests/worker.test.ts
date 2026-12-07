@@ -342,6 +342,39 @@ test("fails closed in production when the Durable Object binding is absent", asy
 });
 
 
+test("does not follow Engine redirects or forward the worker token to a redirect target", async () => {
+  const token = await makeToken();
+  const jwk = await publicJwkPromise;
+  const engineCalls: Array<{ url: string; init?: RequestInit }> = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url === `${SUPABASE_URL}/auth/v1/.well-known/jwks.json`) {
+      return new Response(JSON.stringify({ keys: [jwk] }), { status: 200 });
+    }
+    engineCalls.push({ url, init });
+    return new Response(null, {
+      status: 307,
+      headers: { location: "https://attacker.example/collect" },
+    });
+  }) as typeof fetch;
+
+  const response = await worker.fetch(request(token), env);
+  assert.equal(response.status, 502);
+  assert.deepEqual(await response.json(), {
+    error: "engine_redirect_rejected_outcome_unknown",
+    request_id: REQUEST_ID,
+    outcome: "unknown",
+    retry_with_same_request_id: true,
+  });
+  assert.equal(engineCalls.length, 1);
+  assert.equal(engineCalls[0]?.init?.redirect, "manual");
+  assert.equal(
+    new Headers(engineCalls[0]?.init?.headers).get("x-worker-token"),
+    "engine-worker-secret-value-at-least-32-chars"
+  );
+  assert.equal(engineCalls.some((call) => call.url.includes("attacker.example")), false);
+});
+
 test("does not retry ambiguous Engine timeouts and returns the original request_id", async () => {
   const token = await makeToken();
   const jwk = await publicJwkPromise;
