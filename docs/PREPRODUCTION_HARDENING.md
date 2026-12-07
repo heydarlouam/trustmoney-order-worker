@@ -277,3 +277,14 @@ Engine V3 defines `engine_worker_token` with a minimum length of 32 characters. 
 The Engine request carries the shared `X-Worker-Token`. The Worker now sets Fetch `redirect: "manual"` for this outbound request, so an Engine or intermediary 3xx response cannot cause the credential-bearing POST to be followed to another URL. Any 3xx response is converted to HTTP 502 `engine_redirect_rejected_outcome_unknown`; the `Location` value is not exposed and the caller is instructed to retry only with the same `request_id`. This preserves the no-automatic-retry and unknown-outcome contract.
 
 A regression test asserts manual redirect mode, exactly one Engine fetch, no request to the redirect destination, and the unknown-outcome response. Verification: push CI [47730718756](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47730718756) and PR CI [47730723861](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47730723861) both passed. TypeScript passed; **34 tests passed, 0 failed**; Wrangler dry-run and Durable Object migration validation passed; dependency audit found 0 vulnerabilities.
+
+
+## Stage 8 follow-up — upstream response bounds and JWKS refresh abuse resistance
+
+A final Worker-side audit identified two resource-exhaustion surfaces and one unauthenticated amplification path. The Worker now:
+
+- Caps the streamed Supabase JWKS response at 64 KiB; oversized or unreadable JWKS documents fail closed as `authentication_service_unavailable` and are not cached.
+- Caps the streamed Engine response at 64 KiB. An oversized Engine response is not relayed; the Worker returns HTTP 502 `engine_response_too_large_outcome_unknown` with the original `request_id` and the same-ID retry instruction. No automatic retry is performed.
+- Throttles unknown-`kid` forced JWKS refreshes to one per Supabase project per 30 seconds. The cooldown timestamp is set before awaiting the network call, preventing concurrent unknown-`kid` requests from each forcing a refresh. Unknown keys remain rejected; this does not weaken JWT verification.
+
+Regression tests cover unknown-`kid` refresh amplification, oversized JWKS responses, and oversized Engine responses. These changes do not alter the order-intent endpoint, accepted operations, Engine authority, or Supabase data model.
