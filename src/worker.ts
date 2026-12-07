@@ -4,38 +4,31 @@
  * Sits between the Flutter client and the Python Engine's internal API.
  *
  *   Flutter  --(Supabase JWT)-->  THIS WORKER  --(X-Worker-Token)-->  Engine
- *                                      |
- *                                      +--(service_role, read-only)--> Supabase
  *
  * Responsibilities (and ONLY these — see "Non-goals" below):
  *   1. Authenticate the caller (verify the Supabase access-token JWT).
- *   2. Authorize the caller (the account_id in the request must belong to
- *      the authenticated user_id — looked up directly in Supabase, never
- *      trusted from the client body).
- *   3. Validate the order-intent shape against the EXACT same rules the
- *      Engine's Pydantic model enforces (so a bad request fails fast at the
- *      edge instead of burning an Engine round-trip).
- *   4. Rate-limit per user to blunt accidental/abusive hammering.
- *   5. Forward the validated intent to the Engine with the worker secret,
+ *   2. Derive user identity exclusively from the verified JWT subject.
+ *   3. Validate the basic order-intent shape before forwarding.
+ *   4. Rate-limit per authenticated user to blunt accidental/abusive hammering.
+ *   5. Forward the intent to the Engine with the worker secret,
  *      and relay the Engine's response back verbatim.
  *
  * Non-goals (enforced, not just documented):
  *   - This worker NEVER touches deposits/withdrawals or any balance
  *     mutation. Only place_order / modify_order / cancel_order / close_order
  *     are accepted; everything else is rejected at validation time.
- *   - This worker never talks to SQLite or owns any trading state itself.
- *     It is a thin, stateless gateway. The Engine remains the sole
- *     trading-decision authority (see repo docs/PROJECT_ROADMAP.md).
+ *   - This worker never stores trading state or owns trading calculations.
+ *     Its only durable state is the per-user rate-limit counter in a dedicated
+ *     Durable Object. The Engine remains the sole trading-decision authority.
  */
 
 export interface Env {
   ENGINE_BASE_URL: string; // e.g. https://engine.internal.trustmoney.example
   ENGINE_WORKER_TOKEN: string; // secret; must match the Engine's `worker_token`
   SUPABASE_URL: string; // e.g. https://jjzrgbbobhpjjduegeal.supabase.co
-  SUPABASE_SERVICE_ROLE_KEY: string; // secret; server-side only, bypasses RLS
-  SUPABASE_JWT_SECRET: string; // secret; HS256 secret used to sign user access tokens
-  ALLOWED_ORIGIN?: string; // CORS origin for the Flutter web build, if any
-  RATE_LIMIT_KV?: KVNamespace; // optional; falls back to in-memory if absent
+  ALLOWED_ORIGIN?: string; // Comma-separated exact origins; omit for native-only clients
+  RATE_LIMITER?: DurableObjectNamespace;
+  APP_ENV?: "development" | "production";
 }
 
 // ---------------------------------------------------------------------------
@@ -53,11 +46,13 @@ const ALLOWED_SIDES = new Set(["buy", "sell"]);
 const ALLOWED_ORDER_TYPES = new Set(["market", "limit", "stop"]);
 const MODIFIABLE_FIELDS = ["size", "pending_price", "stop_loss", "take_profit"] as const;
 
+// Pydantic UUID accepts any version/variant; do not constrain version bits.
 const UUID_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const RATE_LIMIT_WINDOW_SECONDS = 10;
 const RATE_LIMIT_MAX_REQUESTS = 20; // per user, per window
+const MAX_REQUEST_BODY_BYTES = 16 * 1024;
 
 // ---------------------------------------------------------------------------
 // Small helpers
@@ -73,42 +68,103 @@ function json(body: unknown, status: number, extraHeaders?: HeadersInit): Respon
   });
 }
 
-function corsHeaders(env: Env): HeadersInit {
-  const origin = env.ALLOWED_ORIGIN || "*";
-  return {
-    "access-control-allow-origin": origin,
-    "access-control-allow-methods": "POST, OPTIONS",
-    "access-control-allow-headers": "authorization, content-type",
-    "access-control-max-age": "600",
-    vary: "origin",
-  };
+async function readBoundedBody(request: Request): Promise<string | null> {
+  const reader = request.body?.getReader();
+  if (!reader) return "";
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > MAX_REQUEST_BODY_BYTES) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+  } catch (error) {
+    await reader.cancel().catch(() => undefined);
+    throw error;
+  }
+  const bytes = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
 }
 
-/** A decimal string the Engine's Decimal parser will accept: finite, no NaN/Infinity tokens. */
-function isValidDecimalString(value: unknown): value is string {
-  if (typeof value !== "string" || value.trim() === "") return false;
-  if (!/^-?\d+(\.\d+)?$/.test(value.trim())) return false;
-  return true;
+function allowedOrigins(env: Env): Set<string> {
+  return new Set((env.ALLOWED_ORIGIN ?? "").split(",").map((origin) => origin.trim()).filter(Boolean));
 }
 
+function requestOriginAllowed(request: Request, env: Env): boolean {
+  const origin = request.headers.get("origin");
+  return origin === null || allowedOrigins(env).has(origin);
+}
+
+function corsHeaders(request: Request, env: Env): HeadersInit {
+  const origin = request.headers.get("origin");
+  const headers: Record<string, string> = { vary: "origin" };
+  if (origin !== null && allowedOrigins(env).has(origin)) {
+    headers["access-control-allow-origin"] = origin;
+    headers["access-control-allow-methods"] = "POST, OPTIONS";
+    headers["access-control-allow-headers"] = "authorization, content-type";
+    headers["access-control-max-age"] = "600";
+  }
+  return headers;
+}
+
+/** Positive finite decimal syntax accepted by Python Decimal, including exponents.
+ * Avoid JavaScript Number conversion: it loses precision and can underflow/overflow.
+ */
 function isPositiveDecimalString(value: unknown): value is string {
-  return isValidDecimalString(value) && Number(value) > 0;
+  if (typeof value !== "string" || value.trim() === "") return false;
+  const normalized = value.trim();
+  const match = /^\+?(?:(\d+(?:\.\d*)?)|(\.\d+))(?:[eE][+-]?\d+)?$/.exec(normalized);
+  if (!match) return false;
+  const mantissa = (match[1] ?? match[2] ?? "").replace(".", "");
+  return /[1-9]/.test(mantissa);
 }
 
 // ---------------------------------------------------------------------------
-// JWT verification (Supabase access tokens are HS256, signed with the
-// project's JWT secret). Verified locally — no network round-trip needed,
-// and it fails closed on any malformed/expired/mis-signed token.
+// Supabase JWT verification using the project's published ES256 JWKS.
+// The JWKS endpoint contains public verification keys only; no signing secret
+// is stored in Worker configuration. Keys are cached briefly per isolate.
 // ---------------------------------------------------------------------------
 
 interface SupabaseJwtClaims {
-  sub: string; // auth.users.id == public.profiles.id
-  role?: string; // "authenticated" for normal signed-in users
+  sub: string;
+  role?: string;
   exp: number;
   aud?: string | string[];
+  iss?: string;
+  nbf?: number;
 }
 
+interface SupabaseJwk {
+  kty: string;
+  crv?: string;
+  alg?: string;
+  use?: string;
+  key_ops?: string[];
+  kid?: string;
+  x?: string;
+  y?: string;
+}
+
+interface SupabaseJwks {
+  keys: SupabaseJwk[];
+}
+
+let jwksCache: { url: string; expiresAt: number; keys: SupabaseJwk[] } | null = null;
+const JWKS_CACHE_TTL_MS = 5 * 60 * 1000;
+
 function base64UrlToUint8Array(input: string): Uint8Array {
+  if (!/^[A-Za-z0-9_-]+$/.test(input)) throw new Error("malformed_base64url");
   const padded = input.replace(/-/g, "+").replace(/_/g, "/");
   const pad = padded.length % 4 === 0 ? "" : "=".repeat(4 - (padded.length % 4));
   const raw = atob(padded + pad);
@@ -118,35 +174,75 @@ function base64UrlToUint8Array(input: string): Uint8Array {
 }
 
 function base64UrlToJson<T>(input: string): T {
-  const bytes = base64UrlToUint8Array(input);
-  return JSON.parse(new TextDecoder().decode(bytes)) as T;
+  return JSON.parse(new TextDecoder().decode(base64UrlToUint8Array(input))) as T;
 }
 
-async function verifySupabaseJwt(
-  token: string,
-  jwtSecret: string
-): Promise<SupabaseJwtClaims> {
-  const parts = token.split(".");
-  if (parts.length !== 3) throw new Error("malformed_token");
-  const headerB64 = parts[0];
-  const payloadB64 = parts[1];
-  const signatureB64 = parts[2];
-  if (!headerB64 || !payloadB64 || !signatureB64) throw new Error("malformed_token");
+async function fetchSupabaseJwks(supabaseUrl: string, forceRefresh = false): Promise<SupabaseJwk[]> {
+  const url = `${supabaseUrl.replace(/\/$/, "")}/auth/v1/.well-known/jwks.json`;
+  if (!forceRefresh && jwksCache && jwksCache.url === url && jwksCache.expiresAt > Date.now()) {
+    return jwksCache.keys;
+  }
 
-  const header = base64UrlToJson<{ alg?: string }>(headerB64);
-  if (header.alg !== "HS256") throw new Error("unsupported_alg");
+  const response = await fetch(url, { headers: { accept: "application/json" } });
+  if (!response.ok) throw new Error("jwks_fetch_failed");
+  const payload = (await response.json()) as SupabaseJwks;
+  if (!payload || !Array.isArray(payload.keys)) throw new Error("invalid_jwks");
 
-  const key = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(jwtSecret),
-    { name: "HMAC", hash: "SHA-256" },
+  const keys = payload.keys.filter((key) =>
+    key.kty === "EC" &&
+    key.crv === "P-256" &&
+    key.alg === "ES256" &&
+    key.use === "sig" &&
+    Array.isArray(key.key_ops) &&
+    key.key_ops.includes("verify") &&
+    typeof key.kid === "string" &&
+    typeof key.x === "string" &&
+    typeof key.y === "string"
+  );
+  if (keys.length === 0) throw new Error("no_supported_jwks_keys");
+  jwksCache = { url, keys, expiresAt: Date.now() + JWKS_CACHE_TTL_MS };
+  return keys;
+}
+
+async function findVerificationKey(supabaseUrl: string, kid: string): Promise<CryptoKey> {
+  let keys = await fetchSupabaseJwks(supabaseUrl);
+  let jwk = keys.find((candidate) => candidate.kid === kid);
+  // A newly rotated key may not be in the short-lived cache; refresh once.
+  if (!jwk) {
+    keys = await fetchSupabaseJwks(supabaseUrl, true);
+    jwk = keys.find((candidate) => candidate.kid === kid);
+  }
+  if (!jwk) throw new Error("unknown_signing_key");
+
+  return crypto.subtle.importKey(
+    "jwk",
+    jwk as JsonWebKey,
+    { name: "ECDSA", namedCurve: "P-256" },
     false,
     ["verify"]
   );
+}
 
+async function verifySupabaseJwt(token: string, supabaseUrl: string): Promise<SupabaseJwtClaims> {
+  const parts = token.split(".");
+  if (parts.length !== 3) throw new Error("malformed_token");
+  const [headerB64, payloadB64, signatureB64] = parts;
+  if (!headerB64 || !payloadB64 || !signatureB64) throw new Error("malformed_token");
+
+  const header = base64UrlToJson<{ alg?: string; kid?: string; typ?: string }>(headerB64);
+  if (header.alg !== "ES256" || typeof header.kid !== "string" || header.kid.length === 0) {
+    throw new Error("unsupported_signing_algorithm");
+  }
+
+  const key = await findVerificationKey(supabaseUrl, header.kid);
   const signature = base64UrlToUint8Array(signatureB64);
   const signedData = new TextEncoder().encode(`${headerB64}.${payloadB64}`);
-  const valid = await crypto.subtle.verify("HMAC", key, signature, signedData);
+  const valid = await crypto.subtle.verify(
+    { name: "ECDSA", hash: "SHA-256" },
+    key,
+    signature,
+    signedData
+  );
   if (!valid) throw new Error("bad_signature");
 
   const claims = base64UrlToJson<SupabaseJwtClaims>(payloadB64);
@@ -154,77 +250,99 @@ async function verifySupabaseJwt(
   if (typeof claims.exp !== "number" || claims.exp <= nowSeconds) {
     throw new Error("token_expired");
   }
+  if (typeof claims.nbf === "number" && claims.nbf > nowSeconds) {
+    throw new Error("token_not_yet_valid");
+  }
   if (!claims.sub || !UUID_RE.test(claims.sub)) {
     throw new Error("missing_subject");
   }
-  if (claims.role !== "authenticated") {
-    throw new Error("wrong_role");
+  if (claims.role !== "authenticated") throw new Error("wrong_role");
+
+  const expectedIssuer = `${supabaseUrl.replace(/\/$/, "")}/auth/v1`;
+  if (claims.iss !== expectedIssuer) throw new Error("wrong_issuer");
+  if (claims.aud !== "authenticated" && !(Array.isArray(claims.aud) && claims.aud.includes("authenticated"))) {
+    throw new Error("wrong_audience");
   }
   return claims;
 }
 
+// The Worker authenticates the end user and forwards the verified JWT
+// subject as user_id. Account ownership, account state, and order identity
+// are authoritative Engine responsibilities; this gateway does not query
+// trading tables or carry a Supabase service-role credential.
+
 // ---------------------------------------------------------------------------
-// Account ownership check — the client's `account_id` is never trusted on
-// its own. We look it up in Supabase with the service-role key (read-only
-// here) and confirm it belongs to the JWT's user_id, is active, and is not
-// mid/post-liquidation.
+// Strict per-user rate limiting.
+// Each authenticated user maps to one globally unique Durable Object. A
+// single SQLite UPSERT decides and increments the fixed-window counter;
+// the SQL statement is atomic and does not yield between read and write.
 // ---------------------------------------------------------------------------
 
-interface TradingAccountRow {
-  id: string;
-  user_id: string;
-  is_active: boolean;
-  liquidation_status: "active" | "liquidating" | "liquidated";
-}
-
-async function fetchOwnedActiveAccount(
-  env: Env,
-  userId: string,
-  accountId: string
-): Promise<TradingAccountRow | null> {
-  const url =
-    `${env.SUPABASE_URL}/rest/v1/trading_accounts` +
-    `?select=id,user_id,is_active,liquidation_status` +
-    `&id=eq.${encodeURIComponent(accountId)}` +
-    `&user_id=eq.${encodeURIComponent(userId)}` +
-    `&limit=1`;
-
-  const res = await fetch(url, {
-    headers: {
-      apikey: env.SUPABASE_SERVICE_ROLE_KEY,
-      authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
-      accept: "application/json",
-    },
-  });
-  if (!res.ok) {
-    throw new Error(`supabase_account_lookup_failed_${res.status}`);
+export class UserRateLimiter {
+  constructor(private readonly ctx: DurableObjectState, _env?: Env) {
+    this.ctx.storage.sql.exec(
+      `CREATE TABLE IF NOT EXISTS rate_limit_counter (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        window_start_ms INTEGER NOT NULL,
+        request_count INTEGER NOT NULL
+      )`
+    );
   }
-  const rows = (await res.json()) as TradingAccountRow[];
-  return rows[0] ?? null;
-}
 
-// ---------------------------------------------------------------------------
-// Rate limiting. Uses KV if bound (shared across the edge); otherwise falls
-// back to a best-effort per-isolate in-memory counter. The KV path is the
-// one that matters in production — the in-memory one only smooths out the
-// common case and must not be relied on alone.
-// ---------------------------------------------------------------------------
+  async fetch(request: Request): Promise<Response> {
+    if (request.method !== "POST" || new URL(request.url).pathname !== "/check") {
+      return new Response("Not found", { status: 404 });
+    }
+    return Response.json(this.check());
+  }
+
+  check(nowMs = Date.now()): { allowed: boolean; remaining: number } {
+    const windowMs = RATE_LIMIT_WINDOW_SECONDS * 1000;
+    const windowStartMs = Math.floor(nowMs / windowMs) * windowMs;
+    const rows = this.ctx.storage.sql.exec<{ request_count: number }>(
+      `INSERT INTO rate_limit_counter (id, window_start_ms, request_count)
+       VALUES (1, ?, 1)
+       ON CONFLICT(id) DO UPDATE SET
+         window_start_ms = excluded.window_start_ms,
+         request_count = CASE
+           WHEN rate_limit_counter.window_start_ms = excluded.window_start_ms
+             THEN rate_limit_counter.request_count + 1
+           ELSE 1
+         END
+       WHERE rate_limit_counter.window_start_ms <> excluded.window_start_ms
+          OR rate_limit_counter.request_count < ?
+       RETURNING request_count`,
+      windowStartMs,
+      RATE_LIMIT_MAX_REQUESTS
+    ).toArray();
+
+    if (rows.length === 0) return { allowed: false, remaining: 0 };
+    const count = rows[0]!.request_count;
+    return {
+      allowed: true,
+      remaining: Math.max(0, RATE_LIMIT_MAX_REQUESTS - count),
+    };
+  }
+}
 
 const memoryBuckets = new Map<string, { count: number; resetAt: number }>();
 
 async function isRateLimited(env: Env, userId: string): Promise<boolean> {
-  const windowKey = Math.floor(Date.now() / (RATE_LIMIT_WINDOW_SECONDS * 1000));
-  const key = `rl:${userId}:${windowKey}`;
-
-  if (env.RATE_LIMIT_KV) {
-    const current = Number((await env.RATE_LIMIT_KV.get(key)) ?? "0");
-    if (current >= RATE_LIMIT_MAX_REQUESTS) return true;
-    await env.RATE_LIMIT_KV.put(key, String(current + 1), {
-      expirationTtl: RATE_LIMIT_WINDOW_SECONDS * 2,
-    });
-    return false;
+  if (env.RATE_LIMITER) {
+    const id = env.RATE_LIMITER.idFromName(userId);
+    const response = await env.RATE_LIMITER.get(id).fetch(
+      new Request("https://rate-limiter.internal/check", { method: "POST" })
+    );
+    if (!response.ok) throw new Error("rate_limit_durable_object_failed");
+    const result = (await response.json()) as { allowed: boolean };
+    return !result.allowed;
   }
 
+  if (env.APP_ENV === "production") {
+    throw new Error("production_rate_limit_store_missing");
+  }
+
+  // Local-only fallback. Never used in production.
   const now = Date.now();
   const bucket = memoryBuckets.get(userId);
   if (!bucket || bucket.resetAt <= now) {
@@ -369,9 +487,17 @@ async function forwardToEngine(
     });
   } catch (err) {
     const timedOut = err instanceof Error && err.name === "AbortError";
+    // A rejected/aborted fetch does not prove that Engine failed to accept
+    // the intent: the request may have reached Engine before the connection
+    // was interrupted. Never retry this POST automatically. The caller may
+    // retry only with the same request_id and identical payload; Engine's
+    // durable request receipt makes that retry idempotent.
     return json(
       {
-        error: timedOut ? "engine_timeout" : "engine_unreachable",
+        error: timedOut ? "engine_timeout_outcome_unknown" : "engine_unreachable_outcome_unknown",
+        request_id: intent.request_id,
+        outcome: "unknown",
+        retry_with_same_request_id: true,
       },
       502
     );
@@ -386,79 +512,98 @@ async function forwardToEngine(
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
+    if (!requestOriginAllowed(request, env)) {
+      return json({ error: "origin_not_allowed" }, 403, { vary: "origin" });
+    }
+
     if (request.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers: corsHeaders(env) });
+      return new Response(null, { status: 204, headers: corsHeaders(request, env) });
     }
 
     const url = new URL(request.url);
     if (url.pathname !== "/v1/order-intents" || request.method !== "POST") {
-      return json({ error: "not_found" }, 404, corsHeaders(env));
+      return json({ error: "not_found" }, 404, corsHeaders(request, env));
     }
 
     // 1) Authenticate: require a valid Supabase access token.
     const authHeader = request.headers.get("authorization") ?? "";
     const bearerMatch = /^Bearer\s+(.+)$/i.exec(authHeader);
     if (!bearerMatch) {
-      return json({ error: "missing_bearer_token" }, 401, corsHeaders(env));
+      return json({ error: "missing_bearer_token" }, 401, corsHeaders(request, env));
     }
 
     const rawToken = bearerMatch[1];
     if (!rawToken) {
-      return json({ error: "missing_bearer_token" }, 401, corsHeaders(env));
+      return json({ error: "missing_bearer_token" }, 401, corsHeaders(request, env));
     }
     let claims: SupabaseJwtClaims;
     try {
-      claims = await verifySupabaseJwt(rawToken, env.SUPABASE_JWT_SECRET);
+      claims = await verifySupabaseJwt(rawToken, env.SUPABASE_URL);
     } catch {
-      return json({ error: "invalid_or_expired_token" }, 401, corsHeaders(env));
+      return json({ error: "invalid_or_expired_token" }, 401, corsHeaders(request, env));
     }
     const userId = claims.sub;
 
     // 2) Rate limit per authenticated user (after auth, so an attacker can't
     //    burn the budget of a user_id they don't control).
-    if (await isRateLimited(env, userId)) {
-      return json({ error: "rate_limited" }, 429, corsHeaders(env));
+    try {
+      if (await isRateLimited(env, userId)) {
+        return json({ error: "rate_limited" }, 429, corsHeaders(request, env));
+      }
+    } catch {
+      return json({ error: "rate_limit_unavailable" }, 503, corsHeaders(request, env));
     }
 
-    // 3) Parse + shape-validate the body.
+    // 3) Parse + shape-validate a bounded JSON object.
+    const contentType = request.headers.get("content-type") ?? "";
+    if (!/^application\/json(?:\s*;|\s*$)/i.test(contentType)) {
+      return json({ error: "content_type_must_be_application_json" }, 415, corsHeaders(request, env));
+    }
+    const declaredLength = Number(request.headers.get("content-length") ?? "0");
+    if (declaredLength > MAX_REQUEST_BODY_BYTES) {
+      return json({ error: "request_body_too_large" }, 413, corsHeaders(request, env));
+    }
     let body: OrderIntentBody;
     try {
-      body = (await request.json()) as OrderIntentBody;
+      const rawBody = await readBoundedBody(request);
+      if (rawBody === null) {
+        return json({ error: "request_body_too_large" }, 413, corsHeaders(request, env));
+      }
+      const parsed: unknown = JSON.parse(rawBody);
+      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return json({ error: "json_body_must_be_an_object" }, 400, corsHeaders(request, env));
+      }
+      body = parsed as OrderIntentBody;
     } catch {
-      return json({ error: "invalid_json_body" }, 400, corsHeaders(env));
+      return json({ error: "invalid_json_body" }, 400, corsHeaders(request, env));
     }
 
     const shapeError = validateOrderIntent(body);
     if (shapeError) {
-      return json({ error: shapeError }, 422, corsHeaders(env));
+      return json({ error: shapeError }, 422, corsHeaders(request, env));
     }
 
-    // 4) Authorization: the body's user_id is NEVER taken from the client.
-    //    It is always the JWT subject. The account_id the client claims
-    //    must resolve to an active, non-liquidated account owned by that user.
-    let account: TradingAccountRow | null;
-    try {
-      account = await fetchOwnedActiveAccount(env, userId, body.account_id as string);
-    } catch {
-      return json({ error: "ownership_check_unavailable" }, 503, corsHeaders(env));
-    }
-    if (!account) {
-      return json({ error: "account_not_found_or_not_owned" }, 403, corsHeaders(env));
-    }
-    if (!account.is_active || account.liquidation_status !== "active") {
-      return json({ error: "account_not_tradable" }, 409, corsHeaders(env));
-    }
-
-    // 5) Build the exact intent the Engine expects and forward it.
+    // 4) Build the Engine intent. The client cannot choose the user identity:
+    //    the verified JWT subject always overrides any body-supplied user_id.
+    //    Account ownership and tradability are validated authoritatively by Engine.
     const intent = dropUndefined({
-      ...body,
-      user_id: userId, // server-derived, overrides anything the client sent
-      account_id: account.id,
+      request_id: body.request_id,
+      user_id: userId,
+      account_id: body.account_id,
+      operation: body.operation,
+      order_id: body.order_id,
+      symbol: body.symbol,
+      side: body.side,
+      order_type: body.order_type,
+      size: body.size,
+      pending_price: body.pending_price,
+      stop_loss: body.stop_loss,
+      take_profit: body.take_profit,
     });
 
     const engineResponse = await forwardToEngine(env, intent);
     const headers = new Headers(engineResponse.headers);
-    for (const [key, value] of Object.entries(corsHeaders(env))) {
+    for (const [key, value] of Object.entries(corsHeaders(request, env))) {
       headers.set(key, value as string);
     }
     return new Response(engineResponse.body, {

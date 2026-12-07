@@ -1,0 +1,161 @@
+# Order Worker — Pre-production Hardening Report
+
+**Repository:** `heydarlouam/trustmoney-order-worker`  
+**Branch:** `preproduction-hardening`  
+**Pull request:** [#1 — Pre-production hardening for TrustMoney Order Worker](https://github.com/heydarlouam/trustmoney-order-worker/pull/1)  
+**Scope:** Gateway hardening and strict per-user rate limiting  
+**Deployment status:** Not deployed; PR remains Draft and unmerged.
+
+## 1. Scope and architecture
+
+This Worker is only the order-intent gateway between Flutter and TrustMoney Engine. It is not a deposit/withdrawal gateway and does not own trading calculations or trading persistence. It authenticates requests, derives user identity from the verified JWT subject, performs bounded shape validation, rate-limits authenticated users, and forwards order intents to Engine. Engine owns account/order authorization and trading decisions.
+
+No Supabase schema/table changes were made. No production secrets were added to Git. No merge or Cloudflare deployment was performed.
+
+## 2. Implemented controls
+
+### CORS and request body
+- Exact comma-separated Origin allowlist; wildcard is not supported.
+- Requests with an unapproved Origin are rejected.
+- Requires JSON object payloads.
+- Enforces a 16 KiB streaming body limit.
+- Returns English machine-readable error identifiers.
+
+### Supabase JWT
+- Uses the project's confirmed ES256 / P-256 signing configuration.
+- Verifies signatures against Supabase `/auth/v1/.well-known/jwks.json`.
+- Checks `alg`, `kid`, signature, `exp`, optional `nbf`, UUID `sub`, `role=authenticated`, exact issuer, and authenticated audience.
+- Caches JWKS for five minutes and refreshes once for an unknown `kid`.
+
+### Identity boundary and Engine forwarding
+- Verifies the end-user JWT and derives `user_id` exclusively from the verified JWT `sub` claim.
+- Discards any client-supplied `user_id`; it cannot override the verified identity.
+- Does not query `trading_accounts` or any other trading table.
+- Does not carry or use a Supabase service-role key.
+- Forwards the request's `account_id` and the JWT-derived `user_id` to Engine using `X-Worker-Token` with an 8-second timeout.
+- Engine owns account bootstrap, user/account identity matching, account-state checks, order ownership checks, and all trading decisions.
+
+### Strict rate limiting
+- Policy remains **20 requests per authenticated user per fixed 10-second window**.
+- Each verified user ID maps deterministically to its own `UserRateLimiter` Durable Object.
+- The Durable Object uses SQLite-backed durable storage.
+- A single SQLite `INSERT ... ON CONFLICT ... WHERE ... RETURNING` statement both increments the counter and decides whether the request is allowed. The SQL statement is synchronous and atomic; it does not yield between reading and updating the counter.
+- The 20th request in a window is allowed; the 21st and subsequent requests are rejected with HTTP 429.
+- The next fixed 10-second window starts with a fresh count.
+- Different user IDs route to different Durable Objects and have independent counters.
+- In `APP_ENV=production`, a missing Durable Object binding fails closed with HTTP 503. The in-memory fallback exists only for local development.
+- Wrangler defines the Durable Object binding and a `new_sqlite_classes` migration. No KV namespace or manual namespace ID is required.
+
+## 3. Tests and CI
+
+The unit suite covers authentication, CORS, payload validation, JWT-derived identity forwarding, Engine error pass-through, oversized-body handling, and production fail-closed rate limiting, plus:
+1. A 50-call concurrent limiter exercise: exactly 20 allowed and 30 rejected.
+2. Fixed-window rollover.
+3. Per-user counter isolation.
+
+**Test boundary:** The Node unit tests use a deterministic mock for the Durable Object SQLite interface. They validate the limiter's SQL contract and application behavior, but they are not a substitute for executing the Durable Object in Cloudflare's actual runtime. CI additionally runs Wrangler's dry-run bundle/configuration validation, including the Durable Object binding and migration. A live Cloudflare runtime test remains outstanding because this phase does not deploy.
+
+## 4. Cloudflare configuration
+
+`wrangler.toml` now declares:
+- Binding: `RATE_LIMITER`
+- Class: `UserRateLimiter`
+- SQLite migration tag: `v1`
+
+Tooling was updated to Wrangler 4 and current Cloudflare Worker type definitions so the Durable Object and SQLite APIs are type-checked.
+
+The following Production values remain placeholders and must be configured only after review:
+- `ENGINE_BASE_URL`
+- `SUPABASE_URL`
+- `ALLOWED_ORIGIN`
+
+The only Worker secret required for this gateway must be set directly in Cloudflare and must never be committed:
+- `ENGINE_WORKER_TOKEN`
+
+`SUPABASE_URL` remains a non-secret variable used only to fetch public JWKS verification keys.
+
+## 5. Production gates still open
+
+- [ ] Replace the three non-secret configuration placeholders with verified values.
+- [ ] Configure the two Cloudflare secrets.
+- [ ] Deploy Engine V3 and confirm its worker-token configuration.
+- [ ] Deploy the Worker and verify the Durable Object migration in Cloudflare.
+- [ ] **At deployment time:** run the live Cloudflare Runtime verification for the Durable Object, including concurrent requests (20 allowed, 21st rejected), fixed-window rollover, and per-user isolation. This test is intentionally deferred until the deployment phase; do not deploy solely to run it now.
+- [ ] Run end-to-end place, modify, cancel, and close order tests against the deployed Engine.
+- [ ] Review Engine network protection (Cloudflare Access or mTLS).
+- [ ] Define secret rotation and structured operational logging/alerting.
+
+## 6. Operational constraints
+
+- Order Worker remains trading-orders-only; deposits and withdrawals are outside its scope.
+- Supabase is used only as the source of public JWKS for JWT verification; the Worker performs no Supabase REST data access.
+- No Supabase service-role credential is present in Worker code, local secret templates, or deployment configuration.
+- Engine remains the sole trading and financial calculation authority.
+- No new Supabase tables or migrations are required.
+- No Cloudflare deployment, production configuration change, PR merge, or change to `main` was performed.
+- Keep PR #1 as Draft until the remaining Production gates are resolved and reviewed.
+
+## 7. Stage 1 — Worker/Engine responsibility boundary
+
+**Completed on the preproduction branch.**
+
+- Removed the Worker-side Supabase REST lookup of `trading_accounts`.
+- Removed `SUPABASE_SERVICE_ROLE_KEY` from the Worker environment type, local secret template, Wrangler instructions, and deployment documentation.
+- Kept `SUPABASE_URL` only for retrieving public JWKS verification keys.
+- The Worker overwrites any client-provided `user_id` with the verified JWT `sub`; the request's `account_id` is forwarded unchanged.
+- Engine remains authoritative: it bootstraps account state for the supplied user identity, checks the account identity against `account_id`, checks account eligibility for new orders, and verifies order/user/account identity for order mutations.
+- Added/updated tests proving the JWT identity wins, no Supabase REST trading-table request is made, and Engine authorization/account-state responses are passed through.
+- Updated README, local configuration template, Wrangler comments, this report, and PR #1 description.
+
+Implementation commit `5057687dfab9343507b0f14ad058ac8316c9d3d3` introduced the removal of the Worker-side Supabase account authorization lookup. Follow-up test coverage was added in `825192472d0f7184ff5b0f9ae614ec52dbe7b644`, and the final identity-forwarding test adjustment is `0ffe2bbec4208fa852c5b158cf068a260c0d6905`.
+
+Verification for the final code/test state at `0ffe2bbec4208fa852c5b158cf068a260c0d6905`:
+- GitHub Actions run [47704631522](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47704631522): passed.
+- GitHub Actions run [47704637492](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47704637492): passed.
+- TypeScript typecheck, all 13 unit tests, and Wrangler dry-run/migration validation passed.
+
+Documentation follow-ups `b67ec392574165192fc013a2d4b20e08d7f3e880` and `c24bac6022bba45ae40592b46dcbce1891e552f6` also passed CI; the latest report commit was verified by runs [47704772472](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47704772472) and [47704776586](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47704776586).
+
+## 8. Overall completion decision
+
+**The strict rate-limit implementation, source-level tests, and CI validation are complete.** The successful CI run [47702676886](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47702676886) passed TypeScript typecheck, all 13 unit tests, and Wrangler dry-run bundle plus Durable Object migration validation. The tested implementation commit was `7025ad6ba40426a204b05ef70e91c44b55a40fac`.
+
+Production readiness is not claimed. A real Cloudflare runtime test is explicitly deferred to the deployment phase, as recorded in the Production checklist above. The other Production gates also remain outstanding.
+
+## 9. Stage 2 — Engine contract alignment and operation coverage
+
+**Implementation completed on the preproduction branch; GitHub Actions verification is recorded below.**
+
+The Worker contract was compared directly with the Engine V3 OrderIntent model in src/trustmoney_engine/api/app.py and the intake Decimal parsing path.
+
+Changes:
+- UUID validation now accepts canonical UUIDs regardless of version/variant bits, including UUIDv7, instead of incorrectly restricting IDs to versions 1–5.
+- Positive decimal-string validation now supports exponent notation and never converts values through JavaScript Number; this avoids IEEE-754 precision loss and false overflow/underflow rejection.
+- The Worker rebuilds the forwarded payload from the explicit Engine field allowlist. Unknown client properties are not forwarded.
+- The verified JWT sub remains the only source of user_id; account_id and order identifiers are forwarded for authoritative Engine checks.
+- Added tests for UUIDv7 and exponent-form decimals, all four supported operations (place_order, modify_order, cancel_order, close_order), and Engine response status/body pass-through for 401, 409, and 503.
+- No Engine API, Supabase schema, financial workflow, price feed, or Cloudflare deployment changes were made.
+
+Verification for commit 9e810ab32d177a909e7d2f934b9f43e3ce9405a1:
+- GitHub Actions run [47706453737](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47706453737) — TypeScript typecheck, unit tests, and Wrangler dry-run/Durable Object migration validation all passed.
+- Unit suite increased from 13 to 16 test cases.
+- The workflow completed with conclusion success.
+
+This stage does not claim live Engine end-to-end execution. Engine V3 has not yet been deployed to a reachable production URL, and Cloudflare runtime verification remains deferred to the deployment stage.
+
+
+## 10. Stage 3 — Engine timeout, transport failure, and duplicate-delivery semantics
+
+**Completed on the preproduction branch; CI verification is recorded after the run.**
+
+- The Worker makes one Engine POST attempt per incoming client request. It does not automatically retry the order-intent POST after a timeout, abort, or transport failure.
+- An aborted or rejected fetch is an ambiguous outcome: Engine may have received and durably accepted the request before the connection failed. The Worker therefore returns HTTP 502 with an explicit unknown-outcome error, the original `request_id`, and `retry_with_same_request_id: true`.
+- Timeout response identifier: `engine_timeout_outcome_unknown`.
+- Transport response identifier: `engine_unreachable_outcome_unknown`.
+- A client retry must reuse the exact same `request_id` and identical order-intent payload. It must not create a new request ID merely because the previous response was lost.
+- Engine V3's `SQLiteStore.accept_request` stores a durable receipt keyed by `request_id`. Repeating the same ID, user, operation, and payload at the receipt boundary returns the original acceptance response; reusing the ID with a different identity or payload is rejected. This is the idempotency boundary; the Worker does not attempt to implement a second receipt store.
+- **Known Engine-side limitation:** the current `POST /internal/v1/order-intents` route performs mutable market-state prechecks before calling `accept_request`. If market state changes after an initially accepted request but before a same-ID retry, the retry may receive a precheck 409 instead of the original 202, even though the original request remains durably queued. This does not create a second request, but the response is not replay-stable. Fully replay-stable idempotency requires an Engine-side change to resolve existing request receipts before mutable prechecks; that change is outside this Worker-only stage.
+- Deterministic unit tests verify both timeout and transport-failure response semantics and assert exactly one Engine call in each case.
+- No automatic retry/backoff, request replay cache, Supabase change, Engine API change, or Cloudflare deployment was introduced.
+
+**Important client behavior:** treat HTTP 502 with `outcome=unknown` as “acceptance not confirmed,” not as proof that the order was rejected. If retrying, resend the exact original intent with its original `request_id`.

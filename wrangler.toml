@@ -10,19 +10,21 @@ compatibility_date = "2024-09-01"
 ENGINE_BASE_URL   = "https://engine.internal.example.com"
 SUPABASE_URL      = "https://YOUR-PROJECT-REF.supabase.co"
 ALLOWED_ORIGIN    = "https://app.example.com"
+APP_ENV           = "production"
 
 # ---------------------------------------------------------------------------
 # Secrets — NEVER put real values here. Set them with:
 #
 #   wrangler secret put ENGINE_WORKER_TOKEN
-#   wrangler secret put SUPABASE_SERVICE_ROLE_KEY
-#   wrangler secret put SUPABASE_JWT_SECRET
 #
 # See README.md -> "راه‌اندازی" for exactly where each value comes from.
 # ---------------------------------------------------------------------------
 
-# Optional shared rate-limit store (recommended for production — without it
-# the worker falls back to a best-effort per-isolate in-memory limiter).
-# [[kv_namespaces]]
-# binding = "RATE_LIMIT_KV"
-# id = "<create with: wrangler kv:namespace create RATE_LIMIT_KV>"
+# SQLite-backed Durable Object for strict per-user rate limiting.
+[[durable_objects.bindings]]
+name = "RATE_LIMITER"
+class_name = "UserRateLimiter"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["UserRateLimiter"]

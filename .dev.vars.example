@@ -2,5 +2,3 @@
 # Never commit the copied file — it holds real secrets.
 
 ENGINE_WORKER_TOKEN=replace-with-the-engine-s-worker_token
-SUPABASE_SERVICE_ROLE_KEY=replace-with-service-role-key
-SUPABASE_JWT_SECRET=replace-with-project-jwt-secret
