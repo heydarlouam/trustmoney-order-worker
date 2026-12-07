@@ -419,3 +419,18 @@ Verification on final audit commit `56b171eb7e062f71ad1d62905be9a5666d015d90`:
 - TypeScript typecheck, unit tests, Wrangler dry-run bundle, and Durable Object migration validation all passed.
 
 This completes the Worker-code audit follow-up. Runflare Engine-origin ingress isolation/Access enforcement remains an external pre-production gate. No merge, deployment, Cloudflare account configuration, or Engine/Supabase changes were made.
+
+
+## Stage 9 — CI dependency audit and execution controls (completed)
+
+- [x] Add mandatory `npm audit --audit-level=high` to the normal GitHub Actions quality workflow.
+- [x] Cancel superseded runs within the same PR/branch concurrency group to reduce wasted Actions minutes.
+- [x] Bound each quality job to 10 minutes.
+- [x] Preserve read-only repository permissions and existing typecheck, unit-test, Wrangler bundle, and Durable Object migration checks.
+
+Verification on `ac5fb5c1b768398f695068675e82d9ad1d5b7a02`:
+- Push CI [47731808867](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47731808867): passed.
+- Pull-request CI [47731813984](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47731813984): passed.
+- Dependency audit, TypeScript, unit tests, and Wrangler/DO validation passed.
+
+Scope: CI workflow only. No Worker runtime, Cloudflare account, Engine, Supabase, merge, or deployment changes.
