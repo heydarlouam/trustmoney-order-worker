@@ -27,11 +27,10 @@ Worker:
 
 ### Order Worker
 
-- آخرین `main` پیش از PR مستندات جاری: `a6bbec493c3deba49602c5e6a7f24b2570684be4`.
-- PRهای کد #1 و #2 و همگام‌سازی مستندات #3 در main ادغام شده‌اند.
-- PR #4 در حال همگام‌سازی نهایی همین سند و مستندات همراه است.
-- CI روی main: [47734614060](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47734614060) — موفق روی SHA دقیق main.
-- CI روی PR #4: [47737036533](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47737036533) — موفق روی head آن PR.
+- آخرین `main` پس از ادغام PR #4: `16dff27ac8866c52065f44b252529d4e127998dc`.
+- PRهای کد #1 و #2 و PRهای مستندات #3 و #4 در main ادغام شده‌اند.
+- CI پس از ادغام PR #4: [47737579913](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47737579913) — موفق روی SHA دقیق main.
+- CI روی head نهایی PR #4: [47737493429](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47737493429) — موفق.
 - CI شامل install، dependency audit، TypeScript، unit tests، Wrangler dry-run و اعتبارسنجی Durable Object migration است.
 - مجموعه تست فعلی شامل 37 test case است.
 - این شواهد تست واحد و bundle/config validation هستند؛ تست Runtime واقعی Cloudflare یا E2E نیستند.

@@ -7,7 +7,7 @@
 [![Status](https://img.shields.io/badge/status-pre--production-yellow)]()
 
 > **وضعیت فعلی: Pre-production — هنوز Production-ready نیست.**  
-> Stageهای 1 تا 7 و سخت‌سازی کد Worker در Stage 8 پیاده‌سازی شده‌اند و CI آخرین `main` موفق است. قرارداد API با Engine V3 از روی کد هر دو مخزن تطبیق داده شده؛ تست زنده و E2E هنوز انجام نشده‌اند. PRهای کد #1 و #2 و PR مستندسازی #3 در `main` ادغام شده‌اند؛ همگام‌سازی نهایی وضعیت در PR #4 انجام می‌شود.
+> Stageهای 1 تا 7 و سخت‌سازی کد Worker در Stage 8 پیاده‌سازی شده‌اند و CI آخرین `main` موفق است. قرارداد API با Engine V3 از روی کد هر دو مخزن تطبیق داده شده؛ تست زنده و E2E هنوز انجام نشده‌اند. PRهای کد #1 و #2 و PRهای مستندات #3 و #4 در `main` ادغام شده‌اند. CI پس از ادغام PR #4 نیز موفق بوده است.
 
 ## مرجع اصلی وضعیت و برنامه پروژه
 
@@ -27,9 +27,9 @@
 | Stage 11 — تست Durable Object در Runtime واقعی | [ ] باز |
 | Stage 12 — Logpush و Monitoring | [ ] باز |
 | Stage 13 — تنظیمات و Secret Management | [ ] باز |
-| Stage 14 — Final Review و Deploy کنترل‌شده | [ ] باز؛ Merge کد انجام شده، انتشار نیازمند تأیید صریح است |
+| Stage 14 — Final Review و Deploy کنترل‌شده | [ ] باز؛ PRهای کد و مستندات ادغام شده‌اند، انتشار انجام نشده و نیازمند تأیید صریح است |
 
-**یادآوری:** سخت‌سازی کد Worker به معنی Production-ready بودن نیست. ingress شبکه‌ای، E2E، idempotency سمت Engine، Runtime واقعی و کنترل‌های عملیاتی هنوز gate دارند. PRهای #1 و #2 در `main` ادغام شده‌اند؛ PR #4 برای همگام‌سازی مستندات است. Deploy انجام نشده است.
+**یادآوری:** سخت‌سازی کد Worker به معنی Production-ready بودن نیست. ingress شبکه‌ای، E2E، idempotency سمت Engine، Runtime واقعی و کنترل‌های عملیاتی هنوز gate دارند. PRهای #1 تا #4 در `main` ادغام شده‌اند. Deploy انجام نشده است.
 
 سخت‌سازی CI به‌صورت cross-cutting تکمیل شده است: اجرای اجباری `npm audit --audit-level=high`، لغو runهای superseded در هر PR/branch و timeout ده‌دقیقه‌ای برای Job کیفیت.
 
@@ -88,7 +88,7 @@ sequenceDiagram
 
 ## وضعیت تست آخرین نسخه ثبت‌شده
 
-آخرین commit شاخه `main`: `a6bbec493c3deba49602c5e6a7f24b2570684be4`.
+آخرین commit شاخه `main` پس از PR #4: `16dff27ac8866c52065f44b252529d4e127998dc`.
 
 - `npm ci`: passed.
 - `npm audit --audit-level=high`: passed.
@@ -98,7 +98,7 @@ sequenceDiagram
 - Durable Object migration validation: passed.
 
 CI روی commit نهایی مستندات:
-- [Main push CI run 47734614060](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47734614060) — success on exact `main` SHA؛ تمام مراحل install، audit، typecheck، unit tests و Wrangler dry-run موفق.
+- [Post-merge main CI run 47737579913](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47737579913) — success on exact post-PR-#4 SHA؛ تمام مراحل install، audit، typecheck، unit tests و Wrangler dry-run موفق.
 
 این شواهد CI و تست واحد هستند؛ تست Cloudflare Runtime واقعی، اتصال زنده Engine یا E2E نیستند.
 ## GitHub و انتشار
@@ -106,8 +106,8 @@ CI روی commit نهایی مستندات:
 - [PR #1](https://github.com/heydarlouam/trustmoney-order-worker/pull/1) — merged.
 - [PR #2](https://github.com/heydarlouam/trustmoney-order-worker/pull/2) — merged.
 - PRهای #1 و #2 (کد) و #3 (همگام‌سازی مستندات) در `main` هستند؛ PR #4 برای اصلاح مستندات باز است.
-- شاخه‌های قدیمی `preproduction-hardening` و `operational-security-hardening` حذف شده‌اند؛ شاخه `docs/post-merge-status-sync` هنوز کنار `main` وجود دارد.
-- Main CI run `47734614060`: success.
+- شاخه‌های قدیمی `preproduction-hardening` و `operational-security-hardening` حذف شده‌اند؛ دو شاخه مستندات قدیمی `docs/post-merge-status-sync` و `docs/current-main-engine-contract-sync` هنوز باقی هستند.
+- Post-merge main CI run `47737579913`: success.
 - Deploy انجام نشده است.
 
 وضعیت بالا snapshot آخرین بازبینی مستندات است؛ پیش از هر اقدام باید SHA و وضعیت PRها دوباره بررسی شود.
