@@ -66,7 +66,7 @@ const validIntent = {
 
 const env = {
   ENGINE_BASE_URL: "https://engine.test.invalid",
-  ENGINE_WORKER_TOKEN: "engine-worker-secret",
+  ENGINE_WORKER_TOKEN: "engine-worker-secret-value-at-least-32-chars",
   SUPABASE_URL,
   ALLOWED_ORIGIN: "https://app.test.invalid",
   APP_ENV: "development" as const,
@@ -290,7 +290,7 @@ test("forwards the verified JWT subject and client account ID without querying t
   const forwarded = JSON.parse(String(engineCalls[0]?.init?.body));
   assert.equal(forwarded.user_id, USER_ID);
   assert.equal(forwarded.account_id, ACCOUNT_ID);
-  assert.equal(new Headers(engineCalls[0]?.init?.headers).get("x-worker-token"), "engine-worker-secret");
+  assert.equal(new Headers(engineCalls[0]?.init?.headers).get("x-worker-token"), "engine-worker-secret-value-at-least-32-chars");
 });
 
 test("relays Engine authorization and account-state errors without a Supabase account lookup", async () => {
@@ -498,12 +498,14 @@ test("rejects an insecure Supabase JWKS URL before authentication", async () => 
   assert.deepEqual(await response.json(), { error: "worker_configuration_invalid" });
 });
 
-test("rejects an empty Engine worker token before authentication", async () => {
+test("rejects empty and shorter-than-32-character Engine worker tokens", async () => {
   const token = await makeToken();
-  const invalidEnv = { ...env, ENGINE_WORKER_TOKEN: "   " };
-  const response = await worker.fetch(request(token), invalidEnv);
-  assert.equal(response.status, 503);
-  assert.deepEqual(await response.json(), { error: "worker_configuration_invalid" });
+  for (const workerToken of ["   ", "short-secret"]) {
+    const invalidEnv = { ...env, ENGINE_WORKER_TOKEN: workerToken };
+    const response = await worker.fetch(request(token), invalidEnv);
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), { error: "worker_configuration_invalid" });
+  }
 });
 
 test("fails closed when APP_ENV is missing or is not an allowed environment", async () => {
@@ -585,7 +587,7 @@ test("adds a trusted correlation ID and emits metadata-only structured logs", as
     const serializedLogs = logLines.join("\\n");
     for (const sensitiveValue of [
       token,
-      "engine-worker-secret",
+      "engine-worker-secret-value-at-least-32-chars",
       USER_ID,
       ACCOUNT_ID,
       REQUEST_ID,
@@ -635,7 +637,7 @@ test("logs Engine 5xx outcomes as metadata only without exposing upstream error 
     const serializedLogs = errorLogs.join("\\n");
     assert.equal(serializedLogs.includes("sensitive-upstream-diagnostic"), false);
     assert.equal(serializedLogs.includes("upstream-private-value"), false);
-    assert.equal(serializedLogs.includes("engine-worker-secret"), false);
+    assert.equal(serializedLogs.includes("engine-worker-secret-value-at-least-32-chars"), false);
     assert.equal(serializedLogs.includes(token), false);
   } finally {
     console.error = originalError;

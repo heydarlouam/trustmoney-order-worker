@@ -92,7 +92,7 @@ Worker تنها gateway سفارشات است و endpoint داخلی Engine آن
 ### Stage 6 — اعتبارسنجی Runtime Config و بازبینی انتقال به Engine
 - [x] اعتبارسنجی fail-closed تنظیمات قبل از پردازش درخواست.
 - [x] الزام HTTPS برای URLهای سرویس؛ استثنای loopback فقط برای توسعه Engine.
-- [x] رد URLهای نمونه/نامعتبر، Origin نامعتبر و Worker token خالی/نمونه‌ای.
+- [x] رد URLهای نمونه/نامعتبر، Origin نامعتبر و Worker token خالی، نمونه‌ای یا کوتاه‌تر از حداقل ۳۲ کاراکتر.
 - [x] اجباری‌کردن `APP_ENV`؛ مقدار حذف‌شده یا ناشناخته نباید به‌صورت ضمنی Development تلقی شود.
 - [x] ساخت امن endpoint ثابت `/internal/v1/order-intents`.
 - [x] ثبت این یافته امنیتی: `X-Worker-Token` به‌تنهایی محدودیت شبکه‌ای Engine را اثبات نمی‌کند.
@@ -348,6 +348,7 @@ A read-only review of `src/worker.ts` found that `APP_ENV` was optional. When om
 
 - `APP_ENV` is now required in the Worker environment contract.
 - Runtime configuration accepts exactly `development` or `production`; missing, empty, or unknown values fail with HTTP 503 `worker_configuration_invalid`.
+- `ENGINE_WORKER_TOKEN` must be at least 32 characters, matching Engine V3 configuration validation.
 - Local `.dev.vars.example` explicitly selects `development`; committed `wrangler.toml` already explicitly selects `production`.
 - Added a regression test covering both missing and unknown values.
 - No order-intent payload, Engine API, Supabase schema, rate-limit policy, Cloudflare account configuration, production secret, merge, or deployment behavior was otherwise changed.
@@ -361,3 +362,8 @@ A read-only review of `src/worker.ts` found that `APP_ENV` was optional. When om
 - Wrangler 4.171.0 dry-run and Durable Object migration validation: passed.
 
 The corrective code is CI-verified on the PR branch. Live Cloudflare Runtime, Engine E2E, merge, and deployment remain unverified/not performed.
+
+
+### Engine credential contract cross-check (2026-12-07)
+
+A direct read of Engine V3 `main` `src/trustmoney_engine/config.py` confirmed `engine_worker_token: str = Field(min_length=32)`. The Worker runtime validator now enforces the same 32-character minimum. Blank and short-token regression cases are covered. CI verification for this follow-up commit is pending.

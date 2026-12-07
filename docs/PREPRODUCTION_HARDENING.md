@@ -197,7 +197,7 @@ This stage does not claim live Engine end-to-end execution. Engine V3 has not ye
 ### Implemented
 
 - Added fail-closed runtime configuration validation before JWT authentication and order processing.
-- Invalid/missing service URLs, malformed exact CORS origins, missing/placeholder Engine worker credentials, and unknown `APP_ENV` values return HTTP 503 with the English error identifier `worker_configuration_invalid`; response bodies do not disclose configuration values or secrets.
+- Invalid/missing service URLs, malformed exact CORS origins, missing/placeholder Engine worker credentials, Engine worker tokens shorter than 32 characters, and unknown `APP_ENV` values return HTTP 503 with the English error identifier `worker_configuration_invalid`; response bodies do not disclose configuration values or secrets.
 - `ENGINE_BASE_URL` must use HTTPS. HTTP is accepted only for loopback Engine URLs in non-production development.
 - `SUPABASE_URL` must use HTTPS in all environments.
 - Service URLs reject embedded credentials, query strings, fragments, and unexpected paths. Production rejects example-domain placeholders and the sample Supabase project reference.
@@ -266,3 +266,8 @@ Verification on implementation commit `bf079bdf7581fbd9f1fea22ceacc8057e7ea635c`
 - Wrangler 4.171.0 dry-run and Durable Object migration validation: passed.
 
 This verifies the code on the PR branch only. It does not claim live Cloudflare Runtime, Engine E2E, merge, or deployment.
+
+
+### Engine worker-token length alignment
+
+Engine V3 defines `engine_worker_token` with a minimum length of 32 characters. The Worker now enforces the same minimum at runtime and rejects shorter values with HTTP 503 `worker_configuration_invalid`, rather than forwarding a credential that Engine itself would reject at startup/configuration. Regression coverage includes blank and short values.

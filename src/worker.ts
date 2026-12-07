@@ -113,6 +113,7 @@ function isValidRuntimeConfig(env: Env): boolean {
   const production = env.APP_ENV === "production";
   if (
     typeof env.ENGINE_WORKER_TOKEN !== "string" ||
+    env.ENGINE_WORKER_TOKEN.length < 32 ||
     env.ENGINE_WORKER_TOKEN.trim() === "" ||
     env.ENGINE_WORKER_TOKEN !== env.ENGINE_WORKER_TOKEN.trim() ||
     /replace-with|your[-_ ]/i.test(env.ENGINE_WORKER_TOKEN)
