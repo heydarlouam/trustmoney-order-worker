@@ -305,3 +305,8 @@ Verification on workflow commit `ac5fb5c1b768398f695068675e82d9ad1d5b7a02`:
 - The dependency audit, TypeScript, unit tests, and Wrangler/DO validation steps all completed successfully in both runs.
 
 This stage changes CI only. It does not change Worker runtime behavior, Cloudflare configuration, Engine, Supabase, or deployment state.
+
+
+## Final branch-head verification — 2026-12-07
+
+The current `operational-security-hardening` branch head is `4508b15dede77b1b304652dbe15aea47b9283c7f`. The current test source contains 37 test cases. The pull-request CI run [47732586013](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47732586013) completed successfully on that exact SHA, including dependency audit, TypeScript, unit tests, Wrangler bundle, and Durable Object migration validation. The corresponding push run [47732580530](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47732580530) was still pending with no job assigned at the time of this documentation update; it is not counted as a pass. No merge or deployment was performed. Engine hosting is not yet provisioned, so live ingress and E2E remain blocked.
