@@ -402,3 +402,20 @@ Implementation commit: `aeb189ec549801eca08567d0f35d3eca1cee09c1`.
 - Wrangler dry-run and Durable Object migration validation: passed.
 
 The redirect-protection code-level item is complete. Runflare ingress isolation and Access enforcement remain a separate blocked Stage 8 item; no deployment or merge was performed.
+
+
+## Stage 8 Worker-side audit follow-up — completed
+
+Latest audit on `operational-security-hardening` added bounded upstream response handling and protection against attacker-triggered JWKS refresh amplification:
+
+- Supabase JWKS response bodies are streamed with a 64 KiB maximum; oversized/malformed/unavailable documents fail closed as `authentication_service_unavailable`.
+- Engine response bodies are streamed with a 64 KiB maximum; oversized responses return HTTP 502 `engine_response_too_large_outcome_unknown` with the original request ID and same-ID retry instruction. No automatic retry is introduced.
+- Unknown JWT `kid` values remain invalid. A forced JWKS refresh is limited to once per 30 seconds per Worker isolate and configured Supabase project; the cooldown is set before awaiting the request.
+- Three regression tests cover unknown-`kid` refresh amplification, oversized JWKS responses, and oversized Engine responses.
+
+Verification on final audit commit `56b171eb7e062f71ad1d62905be9a5666d015d90`:
+- Push CI: [47731258668](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47731258668) — passed.
+- Pull request CI: [47731261360](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47731261360) — passed.
+- TypeScript typecheck, unit tests, Wrangler dry-run bundle, and Durable Object migration validation all passed.
+
+This completes the Worker-code audit follow-up. Runflare Engine-origin ingress isolation/Access enforcement remains an external pre-production gate. No merge, deployment, Cloudflare account configuration, or Engine/Supabase changes were made.
