@@ -20,7 +20,7 @@
 | مرحله | وضعیت |
 |---|---|
 | Stage 1–7 — پیاده‌سازی و سخت‌سازی اولیه | [x] تکمیل و CI تأیید شده |
-| Stage 8 — امنیت ingress بین Worker و Engine | [ ] باز؛ اقدام بعدی فقط بررسی read-only |
+| Stage 8 — امنیت ingress بین Worker و Engine | [ ] بررسی read-only انجام شد؛ اثبات سیاست ingress و تست‌ها باز است |
 | Stage 9 — اتصال و E2E در Staging | [ ] باز |
 | Stage 10 — Replay-stable idempotency در Engine | [ ] باز؛ وابسته به Engine PR #27 |
 | Stage 11 — تست Durable Object در Runtime واقعی | [ ] باز |
