@@ -271,3 +271,60 @@ Stage 9 و Stage 10 دو خروجی جدا دارند اما تست E2E مربو
 ### ثبت تغییر سند
 
 - 2026-12-07: وضعیت Stage 1–7، شواهد CI، وضعیت PRها، محدودیت‌های عملیاتی و برنامه Stage 8–14 بازبینی و تثبیت شد. این سند مرجع زنده است؛ SHAها و وضعیت PR قبل از تصمیم انتشار باید دوباره از GitHub خوانده شوند.
+
+
+## 10. Stage 8 — Read-only Engine ingress audit (2026-12-07)
+
+**Read-only repository inspection completed; ingress security acceptance remains BLOCKED pending hosting/network evidence.**
+
+### Engine mainline facts inspected
+
+Repository: `heydarlouam/trustmoney_engine_v3`, branch `main`.
+
+- `src/trustmoney_engine/api/app.py` exposes `POST /internal/v1/order-intents` and authenticates it only by comparing the supplied `X-Worker-Token` with the configured `worker_token` using constant-time comparison.
+- The FastAPI route does not itself validate Cloudflare Access service-token headers, client certificates, mTLS identity, source network, or a trusted proxy identity.
+- `/health` and `/ready` are separate routes and do not require the Worker token in the application code.
+- `src/trustmoney_engine/config.py` defines `http_host` defaulting to `127.0.0.1` and `http_port` defaulting to `8080`; repository code alone does not establish the deployed override or externally reachable listener.
+- `src/trustmoney_engine/main.py` constructs the FastAPI app with `TM_ENGINE_WORKER_TOKEN`-backed settings. No Engine deployment manifest/container/reverse-proxy configuration was found at the inspected common root paths (`Dockerfile`, `docker-compose.yml`, `fly.toml`, `render.yaml`, `railway.toml`, `Procfile`).
+- The Worker token is an application shared secret. It does not prove that the Engine origin is private or that only Cloudflare can reach it.
+
+### What cannot be verified from the repository
+
+- Actual Engine hosting provider, public/private origin status, listener binding, firewall/security-group rules, reverse proxy, Cloudflare Tunnel, Cloudflare Access application/policy, mTLS, and origin bypass protection.
+- Whether Access identity headers are stripped/replaced at ingress and cryptographically validated before the request reaches FastAPI.
+- Whether `/health` and `/ready` are intentionally public or restricted at the hosting edge.
+
+### Security conclusion
+
+**Do not add Access headers to the Worker yet.** Forwarding headers without an enforcing Engine-side ingress policy would create no security boundary. The current code-level `X-Worker-Token` check is useful defense-in-depth, but network isolation is not proven.
+
+### Preferred target design
+
+1. Place the Engine origin behind a private Cloudflare Tunnel or an origin firewall that denies direct public access.
+2. Enforce a Cloudflare Access Service Auth policy for the Engine hostname/path and issue a dedicated service token for the Order Worker.
+3. Configure the Worker to send the exact Access client-id/client-secret headers only after the Engine ingress policy is active and tested.
+4. Keep `X-Worker-Token` as a separate application-level credential; store and rotate both credentials independently.
+5. Verify direct-origin requests and requests without Access identity are rejected; verify the Worker service identity succeeds. Verify health/readiness exposure separately.
+6. Do not rely on an untrusted client-supplied Access header. The enforcement point must validate it before forwarding to the Engine.
+
+### Required evidence to continue
+
+The owner/operator must identify the Engine hosting provider and provide a non-secret description or redacted screenshots/config export of the current ingress topology and access policy. Never paste service-token values, Worker tokens, private keys, or other secrets into chat or GitHub.
+
+### Related Engine release dependencies observed
+
+- Engine PR #27 (`fix/order-intent-replay-idempotency`) remains Open / Draft / unmerged. Mainline `app.py` still performs mutable market-state checks before `store.accept_request`; replay-stable idempotency is therefore not yet present on Engine main.
+- Engine PR #29 (`fix/tick-queue-backpressure-engine`) remains Open / Draft / unmerged and explicitly says CI validation and implementation fixes are still in progress. This is a separate Engine release dependency, not an Order Worker code change.
+- These PR statuses and SHAs are snapshots as of 2026-12-07 and must be rechecked before release decisions.
+
+### Stage 8 disposition
+
+- [x] Read-only inspection of Engine route, configuration, and current mainline behavior.
+- [x] Confirmed application-level Worker token validation exists.
+- [x] Confirmed repository code does not prove Access/mTLS/private-origin enforcement.
+- [ ] Obtain hosting/ingress topology evidence.
+- [ ] Agree and enforce the ingress security policy at the actual hosting edge.
+- [ ] Add Worker Access header forwarding only after enforcement is proven.
+- [ ] Run negative and positive ingress identity tests.
+
+**Stage 8 is not closed. No Engine, Cloudflare account, ingress, secret, production configuration, merge, or deployment changes were made by this audit.**
