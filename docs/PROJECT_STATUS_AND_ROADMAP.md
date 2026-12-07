@@ -93,6 +93,7 @@ Worker تنها gateway سفارشات است و endpoint داخلی Engine آن
 - [x] اعتبارسنجی fail-closed تنظیمات قبل از پردازش درخواست.
 - [x] الزام HTTPS برای URLهای سرویس؛ استثنای loopback فقط برای توسعه Engine.
 - [x] رد URLهای نمونه/نامعتبر، Origin نامعتبر و Worker token خالی/نمونه‌ای.
+- [x] اجباری‌کردن `APP_ENV`؛ مقدار حذف‌شده یا ناشناخته نباید به‌صورت ضمنی Development تلقی شود.
 - [x] ساخت امن endpoint ثابت `/internal/v1/order-intents`.
 - [x] ثبت این یافته امنیتی: `X-Worker-Token` به‌تنهایی محدودیت شبکه‌ای Engine را اثبات نمی‌کند.
 - [ ] Cloudflare Access یا mTLS در Engine ingress هنوز بررسی/اعمال/تأیید نشده است.
@@ -328,3 +329,20 @@ The owner/operator must identify the Engine hosting provider and provide a non-s
 - [ ] Run negative and positive ingress identity tests.
 
 **Stage 8 is not closed. No Engine, Cloudflare account, ingress, secret, production configuration, merge, or deployment changes were made by this audit.**
+
+
+## 11. Stage 6 corrective hardening — mandatory APP_ENV (2026-12-07)
+
+### Finding
+
+A read-only review of `src/worker.ts` found that `APP_ENV` was optional. When omitted, runtime validation treated the Worker as non-production. That could unintentionally enable the development-only HTTP loopback exception and in-memory rate-limit fallback, bypassing the intended production fail-closed behavior.
+
+### Correction on `operational-security-hardening`
+
+- `APP_ENV` is now required in the Worker environment contract.
+- Runtime configuration accepts exactly `development` or `production`; missing, empty, or unknown values fail with HTTP 503 `worker_configuration_invalid`.
+- Local `.dev.vars.example` explicitly selects `development`; committed `wrangler.toml` already explicitly selects `production`.
+- Added a regression test covering both missing and unknown values.
+- No order-intent payload, Engine API, Supabase schema, rate-limit policy, Cloudflare account configuration, production secret, merge, or deployment behavior was otherwise changed.
+
+**Verification status:** code and documentation updated; GitHub Actions verification for this corrective commit is pending. Stage 6 must not be described as verified until the new commit's typecheck, unit tests, and Wrangler dry-run all pass.

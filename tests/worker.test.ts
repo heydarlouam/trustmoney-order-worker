@@ -69,6 +69,7 @@ const env = {
   ENGINE_WORKER_TOKEN: "engine-worker-secret",
   SUPABASE_URL,
   ALLOWED_ORIGIN: "https://app.test.invalid",
+  APP_ENV: "development" as const,
 };
 
 
@@ -503,6 +504,21 @@ test("rejects an empty Engine worker token before authentication", async () => {
   const response = await worker.fetch(request(token), invalidEnv);
   assert.equal(response.status, 503);
   assert.deepEqual(await response.json(), { error: "worker_configuration_invalid" });
+});
+
+test("fails closed when APP_ENV is missing or is not an allowed environment", async () => {
+  const token = await makeToken();
+  const missingEnv = Object.fromEntries(
+    Object.entries(env).filter(([key]) => key !== "APP_ENV")
+  ) as unknown as typeof env;
+  const missingResponse = await worker.fetch(request(token), missingEnv);
+  assert.equal(missingResponse.status, 503);
+  assert.deepEqual(await missingResponse.json(), { error: "worker_configuration_invalid" });
+
+  const invalidEnv = { ...env, APP_ENV: "staging" as "development" };
+  const invalidResponse = await worker.fetch(request(token), invalidEnv);
+  assert.equal(invalidResponse.status, 503);
+  assert.deepEqual(await invalidResponse.json(), { error: "worker_configuration_invalid" });
 });
 
 

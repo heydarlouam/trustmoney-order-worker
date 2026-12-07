@@ -74,6 +74,13 @@ The only Worker secret required for this gateway must be set directly in Cloudfl
 
 `SUPABASE_URL` remains a non-secret variable used only to fetch public JWKS verification keys.
 
+### Runtime environment selection — fail-closed
+
+- `APP_ENV` is mandatory and must be exactly `development` or `production`.
+- A missing or unknown value returns HTTP 503 `worker_configuration_invalid` before authentication or rate limiting.
+- The Worker must never infer Development mode from an omitted environment variable; otherwise the local in-memory rate-limit fallback and development-only HTTP exception could become reachable in a misconfigured deployment.
+- `.dev.vars.example` explicitly sets `APP_ENV=development`; the committed `wrangler.toml` production vars explicitly set `APP_ENV=production`.
+
 ## 5. Production gates still open
 
 - [ ] Replace the three non-secret configuration placeholders with verified values.

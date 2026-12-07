@@ -1,4 +1,5 @@
 # Copy this file to `.dev.vars` (gitignored) for local `wrangler dev` runs.
 # Never commit the copied file — it holds real secrets.
 
+APP_ENV=development
 ENGINE_WORKER_TOKEN=replace-with-the-engine-s-worker_token

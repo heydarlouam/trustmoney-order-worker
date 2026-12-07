@@ -132,7 +132,7 @@ npm test
 - ENGINE_BASE_URL: آدرس Engine.
 - SUPABASE_URL: فقط برای دریافت public JWKS.
 - ALLOWED_ORIGIN: Originهای دقیق مجاز.
-- APP_ENV: محیط اجرا.
+- APP_ENV: اجباری؛ فقط `development` یا `production` پذیرفته می‌شود. در نمونه محلی `development` و در `wrangler.toml` مقدار `production` تنظیم شده است. مقدار خالی/حذف‌شده یا ناشناخته با HTTP 503 و `worker_configuration_invalid` رد می‌شود.
 
 Secret:
 - ENGINE_WORKER_TOKEN: فقط از secret manager محیط اجرا تنظیم شود؛ هرگز در Git، README، Issue یا Chat قرار نگیرد.

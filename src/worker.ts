@@ -28,7 +28,7 @@ export interface Env {
   SUPABASE_URL: string; // e.g. https://jjzrgbbobhpjjduegeal.supabase.co
   ALLOWED_ORIGIN?: string; // Comma-separated exact origins; omit for native-only clients
   RATE_LIMITER?: DurableObjectNamespace;
-  APP_ENV?: "development" | "production";
+  APP_ENV: "development" | "production";
 }
 
 // ---------------------------------------------------------------------------
@@ -106,7 +106,8 @@ function allowedOrigins(env: Env): Set<string> {
  * Never include configuration values in the response: they may contain secrets.
  */
 function isValidRuntimeConfig(env: Env): boolean {
-  if (env.APP_ENV !== undefined && env.APP_ENV !== "development" && env.APP_ENV !== "production") {
+  // APP_ENV is mandatory: an omitted value must never silently select development behavior.
+  if (env.APP_ENV !== "development" && env.APP_ENV !== "production") {
     return false;
   }
   const production = env.APP_ENV === "production";
