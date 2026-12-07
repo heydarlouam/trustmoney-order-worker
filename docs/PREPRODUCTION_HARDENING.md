@@ -290,7 +290,7 @@ A final Worker-side audit identified two resource-exhaustion surfaces and one un
 Regression tests cover unknown-`kid` refresh amplification, oversized JWKS responses, and oversized Engine responses. These changes do not alter the order-intent endpoint, accepted operations, Engine authority, or Supabase data model.
 
 
-## Stage 9 — CI dependency audit and execution controls
+## Cross-cutting CI hardening — dependency audit and execution controls
 
 The GitHub Actions quality workflow now runs `npm audit --audit-level=high` immediately after the reproducible `npm ci` installation. Dependency vulnerabilities at High or Critical severity therefore fail CI instead of relying on a manually invoked audit.
 
