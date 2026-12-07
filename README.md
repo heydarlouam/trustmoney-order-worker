@@ -1,241 +1,140 @@
 # TrustMoney Order Worker
 
-> گیتوی لبه‌ی شبکه (edge gateway) بین اپ فلاتر و **TrustMoney Engine** — روی Cloudflare Workers.
+> درگاه سفارش بین اپ Flutter و TrustMoney Engine روی Cloudflare Workers.
 
 [![Runtime](https://img.shields.io/badge/runtime-Cloudflare%20Workers-f38020?logo=cloudflare&logoColor=white)](https://workers.cloudflare.com/)
 [![Language](https://img.shields.io/badge/language-TypeScript-3178c6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Status](https://img.shields.io/badge/status-pre--production-yellow)]()
 
----
+> **وضعیت فعلی: Pre-production — هنوز Production-ready نیست.**  
+> Stageهای 1 تا 7 در شاخه توسعه پیاده‌سازی و CI آن‌ها موفق شده است؛ اتصال زنده، امنیت نهایی ingress، تست E2E، Merge و Deploy هنوز انجام نشده‌اند.
 
-## این سیستم چیکار می‌کنه؟
+## مرجع اصلی وضعیت و برنامه پروژه
 
-این یک **Cloudflare Worker** است که بین کلاینت **Flutter** و **موتور پایتون (TrustMoney Engine)** قرار می‌گیره. فلاتر هیچ‌وقت مستقیم به موتور وصل نمی‌شه؛ هر درخواست ثبت/ویرایش/لغو/بستنِ سفارش باید از این ورکر رد بشه.
+برای حفظ تاریخچه، تصمیم‌های معماری، کارهای انجام‌شده، شواهد تست، موارد باز و نقشه راه، سند زیر مرجع وضعیت پروژه است و باید در پایان هر Stage به‌روزرسانی شود:
 
-```mermaid
+**[تاریخچه، وضعیت فعلی و نقشه راه تا Production](docs/PROJECT_STATUS_AND_ROADMAP.md)**
+
+گزارش فنی جزئیات سخت‌سازی نیز در [PREPRODUCTION_HARDENING.md](docs/PREPRODUCTION_HARDENING.md) قرار دارد.
+
+## هدف و مسئولیت Worker
+
+این Worker تنها gateway چهار عملیات سفارش است:
+- place_order
+- modify_order
+- cancel_order
+- close_order
+
+مسیر ورودی کلاینت: POST /v1/order-intents  
+مسیر داخلی Engine: POST /internal/v1/order-intents
+
+~~~mermaid
 sequenceDiagram
-    participant F as Flutter App
-    participant W as Order Worker (Cloudflare)
-    participant E as Python Engine
+    participant F as Flutter
+    participant W as Cloudflare Order Worker
+    participant E as TrustMoney Engine
+    F->>W: OrderIntent + Supabase JWT
+    W->>W: Verify JWT / CORS / Rate limit / Validate
+    W->>E: Allowlisted intent + JWT-derived user_id
+    E->>E: Authoritative ownership and trading checks
+    E-->>W: Engine status and response
+    W-->>F: Relayed Engine response
+~~~
 
-    F->>W: POST /v1/order-intents  (Authorization: Bearer <Supabase JWT>)
-    W->>W: 1) اعتبارسنجی امضای JWT (ES256 از طریق JWKS + issuer/audience)
-    W->>W: 2) Rate limit بر اساس user_id
-    W->>W: 3) اعتبارسنجی شکل payload (مطابق مدل Engine)
-    W->>E: 4) فوروارد با user_id مشتق‌شده از JWT و هدر X-Worker-Token
-    E-->>W: 202 Accepted / خطا
-    W-->>F: همون پاسخ Engine
-```
+### مرزبندی‌های قطعی
 
-### چرا این لایه لازمه؟
+- Worker هویت کاربر را با Supabase public JWKS و JWT معتبر بررسی می‌کند؛ user_id فقط از claim امضاشده sub استخراج می‌شود.
+- Engine مرجع نهایی مالکیت حساب و سفارش، وضعیت حساب و تمام تصمیم‌ها و محاسبات معاملاتی است.
+- Worker به جداول معاملاتی Supabase دسترسی مستقیم ندارد و نباید SUPABASE_SERVICE_ROLE_KEY داشته باشد.
+- Worker منطق سفارش، محاسبات مالی، PnL، Margin یا Liquidation را اجرا نمی‌کند.
+- قیمت‌ها از مسیر مستقل BiQuote → Price Worker توزیع می‌شوند؛ Order Worker مسئول قیمت نیست.
+- Worker فقط برای سفارش است؛ deposit، withdrawal و balance adjustment خارج از محدوده آن هستند و طبق معماری TrustMoney از صف رویدادهای مالی Supabase توسط Engine پردازش می‌شوند.
+- Worker تاریخچه معاملاتی یا مالی نگه نمی‌دارد؛ Durable Object این پروژه برای rate limiting است.
 
-Worker کاربر نهایی را با JWT معتبر Supabase احراز هویت می‌کند و `user_id` را از claim امضاشده‌ی `sub` می‌سازد. Engine نیز پس از دریافت درخواست، تطابق هویت کاربر و حساب، مالکیت سفارش و وضعیت حساب را در مسیر authoritative خودش بررسی می‌کند. بنابراین Worker جایگزین کنترل‌های Engine نیست؛ فقط درگاه احراز هویت کاربر و انتقال OrderIntent است.
+## قابلیت‌های پیاده‌سازی‌شده تا Stage 7
 
-### این ورکر چیکار **نمی‌کنه** (عمدی)
+- [x] احراز هویت Supabase JWT با ES256/P-256 و JWKS.
+- [x] کنترل issuer، audience، expiry، nbf، UUID subject و role.
+- [x] حذف Worker-side trading account lookup و Service Role dependency.
+- [x] استخراج هویت فقط از JWT و بازسازی payload با allowlist.
+- [x] اعتبارسنجی UUID و Decimal بدون اتلاف دقت JavaScript Number.
+- [x] محدودیت body برابر 16 KiB و CORS با Originهای دقیق.
+- [x] Rate limit اتمیک 20 درخواست در پنجره ثابت 10 ثانیه با SQLite-backed Durable Object.
+- [x] timeout صریح Engine و گزارش outcome نامشخص با HTTP 502؛ بدون retry خودکار.
+- [x] تفکیک خطای JWKS infrastructure با HTTP 503 از JWT نامعتبر با HTTP 401.
+- [x] نصب reproducible وابستگی‌ها با npm ci و lockfile.
+- [x] اعتبارسنجی fail-closed تنظیمات Runtime.
+- [x] Correlation ID و Structured Logging با redaction اطلاعات حساس.
+- [x] مستندسازی محدودیت‌های امنیت شبکه و عملیات باقی‌مانده.
 
-- هیچ درخواست **deposit / withdraw** رو قبول نمی‌کنه — طبق معماریِ خودِ پروژه (`docs/`), واریز و برداشت فقط باید از مسیر Supabase مستقیم انجام بشه، نه از این Worker.
-- هیچ داده معاملاتی یا مالی را ذخیره نمی‌کند؛ فقط شمارنده‌ی Rate Limit را در SQLite داخلی Durable Object نگه می‌دارد.
-- به SQLite عملیاتی Engine یا منطق معاملاتی دسترسی ندارد؛ فقط شمارنده‌ی محدودیت درخواست را در Durable Object نگه می‌دارد و سفارش معتبر را به Engine فوروارد می‌کند.
+## وضعیت تست آخرین نسخه ثبت‌شده
 
----
+Commit شاخه توسعه: e2fef1b38c4de3f5aaa68153d043035f607bfb74
 
-## What it actually does (technical summary)
+- npm ci: 87 packages installed; 88 audited; 0 vulnerabilities.
+- TypeScript typecheck: passed.
+- Unit tests: **32 passed, 0 failed**.
+- Wrangler 4.171.0 dry-run: passed.
+- Durable Object migration validation: passed.
 
-| # | Step | Detail |
-|---|------|--------|
-| 1 | **Authenticate** | Verifies ES256 (P-256) JWT signatures against Supabase's `/auth/v1/.well-known/jwks.json`, including `kid` selection, expiry, optional `nbf`, UUID subject, `role`, exact Supabase `iss`, and `aud=authenticated`. Public verification keys are cached in-memory for five minutes and refreshed once when an unknown `kid` is seen. JWKS network requests have a four-second timeout; upstream JWKS failures return HTTP 503, while invalid tokens remain HTTP 401. |
-| 2 | **Rate limit** | Strict per-user fixed window: 20 requests per 10 seconds. A SQLite-backed Durable Object is selected by authenticated `user_id`; one atomic SQLite UPSERT enforces the limit across concurrent requests. Missing production binding fails closed with HTTP 503. |
-| 3 | **Validate shape** | Requires JSON, caps the request body at 16 KiB, requires an object payload, and validates operation-specific fields and finite positive decimal strings. |
-| 4 | **Derive identity** | Discards any client-supplied `user_id` and sets it from the verified JWT `sub`. Account ownership, account state, and order identity are validated by Engine; the Worker performs no trading-table lookup. |
-| 5 | **Forward** | Sends the validated, server-rebuilt intent to `POST {ENGINE_BASE_URL}/internal/v1/order-intents` with the `X-Worker-Token` secret header, an 8s timeout, and relays the Engine's status/body verbatim. |
+CI:
+- [Push run 47723374275](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47723374275)
+- [PR run 47723384159](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47723384159)
 
-Source of truth for the contract this worker mirrors: `src/trustmoney_engine/api/app.py` (`OrderIntent` model) in the Engine repository. **If that model changes, `src/worker.ts`'s validation must change with it** — there is no shared schema file between the two repos yet (see roadmap below).
+این شواهد CI و تست واحد هستند؛ تست Cloudflare Runtime واقعی، اتصال زنده Engine یا E2E نیستند.
 
----
+## GitHub و انتشار
 
-## ساختار پروژه
+- [PR #1](https://github.com/heydarlouam/trustmoney-order-worker/pull/1) — Open / Draft.
+- [PR #2](https://github.com/heydarlouam/trustmoney-order-worker/pull/2) — Open / Draft و stacked روی PR #1.
+- ترتیب Merge در آینده: ابتدا PR #1 و سپس PR #2.
+- main تغییر نکرده است.
+- Merge انجام نشده است.
+- Deploy انجام نشده است.
 
-```
-trustmoney-order-worker/
-├── src/
-│   └── worker.ts        # کل منطق ورکر (تک‌فایلی و خودکفا)
-├── wrangler.toml         # تنظیمات دیپلوی و متغیرهای غیرمحرمانه
-├── package.json
-├── tsconfig.json
-├── .dev.vars.example     # قالب سکرت‌ها برای اجرای محلی
-└── README.md
-```
+وضعیت بالا snapshot آخرین بازبینی مستندات است؛ پیش از هر اقدام باید SHA و وضعیت PRها دوباره بررسی شود.
 
----
+## راه‌اندازی محلی برای توسعه
 
-## پیش‌نیازها
+نیازمند Node.js 22:
 
-- Node.js نسخه ۲۲ (برای اجرای تست و CI)
-- یک اکانت Cloudflare با دسترسی Workers و Durable Objects
-- آدرس عمومی پروژه Supabase برای دریافت JWKS؛ نیازی به Service Role نیست.
-- مقدار `worker_token` که در زمان راه‌اندازی موتور پایتون (پارامتر `worker_token` در `create_app(...)`) ست شده
-
----
-
-## راه‌اندازی — مرحله‌به‌مرحله
-
-### ۱) نصب وابستگی‌ها
-
-```bash
-cd trustmoney-order-worker
+~~~bash
 npm ci
-```
-
-### ۲) مقداردهی متغیرهای غیرمحرمانه (`wrangler.toml`)
-
-فایل `wrangler.toml` رو باز کن و این سه مقدار رو با مقادیر واقعی خودت جایگزین کن:
-
-| متغیر | از کجا بیارم |
-|---|---|
-| `ENGINE_BASE_URL` | آدرسی که موتور پایتون پشتش دیپلوی شده (ترجیحاً پشت یک شبکه‌ی خصوصی/Cloudflare Tunnel، **نه** یک آدرس عمومی بدون محدودیت) |
-| `SUPABASE_URL` | Supabase Dashboard → Project Settings → API → **Project URL** (فقط برای JWKS عمومی) |
-| `ALLOWED_ORIGIN` | فهرست Originهای دقیق و مجاز، با کاما جداشده؛ برای اپ native می‌تواند خالی باشد. مقدار `*` پشتیبانی نمی‌شود. |
-
-### ۳) ست کردن سکرت‌ها (هرگز داخل `wrangler.toml` یا گیت نرن)
-
-```bash
-wrangler login
-
-wrangler secret put ENGINE_WORKER_TOKEN
-# مقدار: همون worker_token که موتور پایتون با آن بالا آمده (env/secret خودِ موتور)
-
-```
-
-> ⚠️ تنها Secret لازم در Worker، `ENGINE_WORKER_TOKEN` است. اعتبارسنجی JWT با کلید عمومی JWKS انجام می‌شود؛ نه JWT Secret لازم است و نه Supabase Service Role.
-
-### اعتبارسنجی تنظیمات Runtime
-
-Worker پیش از احراز هویت و پردازش هر درخواست سفارش، تنظیمات ضروری را بررسی می‌کند. در صورت نبودن یا نامعتبر بودن تنظیمات، درخواست با HTTP 503 و خطای انگلیسی `worker_configuration_invalid` رد می‌شود؛ مقادیر تنظیمات یا Secretها در پاسخ افشا نمی‌شوند.
-
-- `ENGINE_BASE_URL` باید URL معتبر HTTPS، بدون credential، query، fragment یا path اضافی باشد. در توسعه فقط آدرس HTTP روی loopback مجاز است.
-- `SUPABASE_URL` باید HTTPS و بدون credential، query، fragment یا path اضافی باشد.
-- `ENGINE_WORKER_TOKEN` باید مقدار غیرخالی و غیرنمونه‌ای باشد.
-- `ALLOWED_ORIGIN` فقط Origin دقیق و معتبر می‌پذیرد؛ wildcard و path مجاز نیست.
-- در `APP_ENV=production`، URLهای نمونه مانند `*.example.com` و مقدار نمونه Project Reference رد می‌شوند.
-- آدرس مقصد Engine با URL resolution صریح ساخته می‌شود تا path ورودی نتواند endpoint داخلی را تغییر دهد.
-
-این کنترل‌ها جایگزین تنظیم واقعی URLها و Secret در Cloudflare نیستند؛ آن مقادیر باید در زمان راه‌اندازی جداگانه تنظیم شوند.
-
-### ۴) اجرای محلی برای تست
-
-```bash
 cp .dev.vars.example .dev.vars
-# مقادیر واقعی رو داخل .dev.vars بریز (این فایل gitignore شده)
+# مقادیر توسعه را فقط در فایل محلی gitignored تنظیم کنید.
 npm run dev
-```
+~~~
 
-### ۵) تایپ‌چک و دیپلوی
+بررسی‌های محلی:
 
-```bash
+~~~bash
 npm run typecheck
-npm run deploy
-```
+npm test
+~~~
 
-بعد از دیپلوی، آدرس نهایی چیزی شبیه `https://trustmoney-order-worker.<your-subdomain>.workers.dev` می‌شه. این آدرس رو در تنظیمات اپ فلاتر به‌عنوان base URL سفارش‌ها قرار بده (مسیر: `POST /v1/order-intents`).
+متغیرهای غیرمحرمانه موردنیاز:
+- ENGINE_BASE_URL: آدرس Engine.
+- SUPABASE_URL: فقط برای دریافت public JWKS.
+- ALLOWED_ORIGIN: Originهای دقیق مجاز.
+- APP_ENV: محیط اجرا.
 
-### ۶) Rate Limit اتمیک
+Secret:
+- ENGINE_WORKER_TOKEN: فقط از secret manager محیط اجرا تنظیم شود؛ هرگز در Git، README، Issue یا Chat قرار نگیرد.
 
-Rate Limit با یک SQLite-backed Durable Object در `wrangler.toml` تعریف شده است. Binding با نام `RATE_LIMITER` و migration کلاس `UserRateLimiter` همراه Worker منتشر می‌شود؛ ساخت KV namespace یا ثبت شناسه‌ی دستی لازم نیست.
+Worker تنظیمات را fail-closed اعتبارسنجی می‌کند. در production URLهای سرویس باید HTTPS باشند و wildcard CORS مجاز نیست. X-Worker-Token احراز هویت application-level است و به‌تنهایی اثبات نمی‌کند که Engine از نظر شبکه‌ای فقط از Worker قابل دسترسی است.
 
-- کلید هویت: شناسه‌ی کاربر تأییدشده از JWT (`sub`)
-- سیاست: حداکثر ۲۰ درخواست در هر پنجره‌ی ثابت ۱۰ ثانیه‌ای
-- ذخیره‌سازی: SQLite داخلی Durable Object؛ یک UPSERT اتمیک هم‌زمان شمارنده را افزایش و تصمیم مجاز/رد را برمی‌گرداند.
-- نبود Binding در Production: پاسخ 503 و عدم ارسال سفارش به Engine
-- پاسخ سقف پرشده: HTTP 429
+**توجه:** دستور Deploy در این README عمداً ارائه نشده است؛ انتشار فقط پس از تکمیل gateهای نقشه راه و دریافت تأیید صریح انجام می‌شود.
 
-در محیط محلی، اگر Binding به‌صورت محلی اجرا نشود، فقط fallback حافظه‌ای برای توسعه وجود دارد؛ این fallback هرگز در Production فعال نمی‌شود.
+## قرارداد Timeout و Retry
 
----
+اگر ارتباط با Engine timeout یا transport failure داشته باشد، Worker پاسخ HTTP 502 با outcome=unknown می‌دهد. این به معنی رد قطعی یا پذیرش قطعی سفارش نیست.
 
-## تست سریع بعد از دیپلوی
+در صورت retry سمت کلاینت:
+- همان request_id قبلی استفاده شود.
+- payload باید دقیقاً یکسان باشد.
+- Worker retry خودکار انجام نمی‌دهد.
+- تضمین replay-stable کامل هنوز وابسته به اصلاح ترتیب receipt/precheck در Engine است؛ جزئیات در سند وضعیت و Stage 10 آمده است.
 
-```bash
-curl -X POST https://<your-worker>.workers.dev/v1/order-intents \
-  -H "Authorization: Bearer <یک JWT معتبر Supabase>" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "request_id": "11111111-1111-4111-8111-111111111111",
-    "account_id": "22222222-2222-4222-8222-222222222222",
-    "operation": "place_order",
-    "symbol": "XAUUSD",
-    "side": "buy",
-    "order_type": "market",
-    "size": "0.10"
-  }'
-```
+## مجوز تغییر و انتشار
 
-پاسخ‌های احتمالی: `202` (درخواست برای پردازش پذیرفته شد)، `401` (توکن نامعتبر یا منقضی)، `403` (Origin غیرمجاز)، `409` (تعارض یا وضعیت معاملاتی غیرمجاز از Engine)، `422` (شکل payload نادرست)، `429` (rate limit)، `502` (نتیجه ارتباط با Engine نامشخص)، `503` (سرویس JWKS یا Rate Limiter در دسترس نیست).
-
----
-
-## نکات امنیتی مهمی که الان رعایت شده
-
-- ✅ `user_id` هیچ‌وقت از بدنه‌ی کلاینت خونده نمی‌شه — فقط از `sub` داخل JWT.
-- ✅ `user_id` فقط از JWT معتبر استخراج می‌شود؛ مالکیت حساب و وضعیت معاملاتی را Engine بررسی می‌کند.
-- ✅ اعتبارسنجیِ decimal (رد کردن `NaN`/`Infinity`/مقادیر منفی) دقیقاً هم‌تراز با موتور.
-- ✅ تایم‌اوت صریح (۸ ثانیه) روی فراخوانی موتور تا یک Engine کند کل ورکر رو قفل نکنه.
-- ✅ سکرت‌ها هیچ‌جا در کد یا کانفیگ غیرمحرمانه قرار ندارن.
-
-## ردیابی درخواست و Logging عملیاتی
-
-- Worker برای هر درخواست یک `x-correlation-id` تصادفی و مستقل تولید می‌کند؛ مقدار ارسالی کلاینت پذیرفته نمی‌شود.
-- همین شناسه در هدر `x-correlation-id` به پاسخ کلاینت و درخواست Engine اضافه می‌شود. برای ثبت آن در Logهای خود Engine، پشتیبانی و تنظیم جداگانه در Engine لازم است و در این مرحله تغییری در Engine انجام نشده است.
-- برای هر درخواست یک رویداد JSON با نام `order_worker.request.completed` ثبت می‌شود که فقط شامل شناسه هم‌بستگی، HTTP method، مسیر ثابت، status، مدت‌زمان اجرا و دسته‌بندی نتیجه است.
-- رویدادهای HTTP 5xx با `console.error` و سایر نتایج با `console.log` ثبت می‌شوند؛ خطاها و پاسخ‌های upstream به‌صورت خام Log نمی‌شوند.
-- JWT، Authorization header، Worker token، بدنه درخواست، user/account/order ID، نماد و پاسخ Engine عمداً وارد Log نمی‌شوند.
-- این پیاده‌سازی Structured Logging در خروجی Runtime را فراهم می‌کند؛ راه‌اندازی Logpush، نگه‌داری مرکزی، Dashboard و Alerting هنوز بخشی از تنظیمات عملیاتی Cloudflare است و در این مرحله ادعا نمی‌شود.
-
-## موارد باقی‌مانده برای سخت‌سازی و Production
-
-موارد زیر در این شاخه به‌عنوان انجام‌شده علامت نمی‌خورند؛ هرکدام باید در فاز مستقل بررسی، پیاده‌سازی و تست شوند:
-
-| اولویت | مورد باقی‌مانده | وضعیت / دلیل |
-|---|---|---|
-
-| 🔴 بالا | تنظیمات واقعی Cloudflare | تنظیم مقادیر واقعی `ENGINE_BASE_URL`، `SUPABASE_URL` و `ALLOWED_ORIGIN` هنوز انجام نشده است. Durable Object namespace از طریق Wrangler migration تعریف شده و در Deploy ساخته می‌شود. |
-| 🔴 بالا | تنظیم Secretهای Production | `ENGINE_WORKER_TOKEN` باید مستقیماً در Cloudflare تنظیم شود؛ هیچ مقداری نباید در Git قرار بگیرد. |
-| 🔴 بالا | تست End-to-End | پس از استقرار Engine V3 و پیکربندی Worker باید ثبت/ویرایش/لغو/بستن سفارش با حساب واقعی آزمایشی بررسی شود. |
-| 🟠 متوسط | محافظت مستقل مسیر Worker به Engine | هنوز Cloudflare Access یا mTLS در کد/مقصد فعال و تأیید نشده است. `X-Worker-Token` یک لایه احراز هویت برنامه‌ای است و به‌تنهایی اثبات‌کننده محدود بودن دسترسی شبکه‌ای به Engine نیست؛ باید روی مقصد Engine نیز Access یا mTLS enforce شود. |
-| 🟠 متوسط | Runbook چرخش Secretها | روش امن rotation برای `ENGINE_WORKER_TOKEN` باید تعریف و تمرین شود. |
-| 🟡 پایین | انتقال و هشداردهی Logها | Structured JSON logging و correlation ID در Stage 7 پیاده‌سازی شده؛ اتصال Logpush، نگه‌داری مرکزی، Dashboard و Alerting هنوز نیازمند تنظیمات عملیاتی Cloudflare است. |
-| 🟡 پایین | جلوگیری از replay در لایه Gateway | نیازمندی و راهکار nonce/idempotency در Gateway باید با idempotency موتور و Supabase هماهنگ شود؛ نباید فقط یک cache موازی و ناسازگار اضافه شود. |
-| 🟡 پایین | جلوگیری از drift قرارداد سفارش | اعتبارسنجی TypeScript باید با مدل `OrderIntent` در Engine همگام بماند؛ در حال حاضر schema مشترک خودکار بین دو مخزن وجود ندارد. |
-
-مواردی که در همین فاز تکمیل شده‌اند — از جمله allowlist دقیق CORS، اعتبارسنجی ES256/JWKS، محدودیت بدنه و CI — در جدول Production gate پایین ثبت شده‌اند و در این فهرست تکرار نشده‌اند.
-
----
-
-## لایسنس و مالکیت
-
-این Worker بخشی از زیرساخت پروژه‌ی **TrustMoney** است و مستقل از ریپوی موتور (`trustmoney_engine_v3`) نگه‌داری می‌شه؛ قرارداد بین این دو، مستندسازی‌شده در بخش «What it actually does» بالاست و باید هم‌زمان با تغییرات `OrderIntent` در موتور به‌روزرسانی بشه.
-
----
-
-## وضعیت آماده‌سازی و Gateهای قبل از Production
-
-این شاخه برای سخت‌سازی و تست پیش‌تولید است؛ به معنی انتشار یا تأیید Production نیست.
-
-- [x] محدودسازی CORS به Originهای دقیق و رد Origin ناشناخته
-- [x] محدودیت اندازه بدنه به 16 KiB و الزام `application/json`
-- [x] اعتبارسنجی JWT شامل امضا، انقضا، subject، issuer و audience
-- [x] ردکردن مقادیر Decimal غیرمتناهی یا غیرمثبت
-- [x] Fail-closed برای نبود Durable Object binding در `APP_ENV=production`
-- [x] Rate Limit اتمیک ۲۰ درخواست در پنجره ثابت ۱۰ ثانیه با Durable Object و SQLite UPSERT
-- [x] تست‌های هم‌زمانی، مرز پنجره و جداسازی کاربران برای Rate Limiter
-- [x] تست‌های واحد برای احراز هویت، CORS، اعتبارسنجی payload، استخراج هویت از JWT و فوروارد بدون دسترسی به جدول‌های معاملاتی
-- [x] GitHub Actions برای TypeScript typecheck و unit tests
-- [x] اجرای CI سبز و اصلاح هر خطای احتمالی
-- [x] تأیید الگوریتم واقعی پروژه `trustmoney_tm`: ES256 / P-256
-- [x] پیاده‌سازی اعتبارسنجی ES256 از JWKS و تست امضا، `kid`، issuer، audience و الگوریتم
-- [x] تعریف SQLite-backed Durable Object و migration در Wrangler؛ ساخت namespace هنگام Deploy
-- [ ] جایگزینی مقادیر نمونه با Engine URL و Flutter Web Origin واقعی
-- [ ] تنظیم `ENGINE_WORKER_TOKEN` در Cloudflare؛ هرگز در Git قرار نگیرد
-- [ ] **هنگام Deploy:** تست زنده Durable Object در Cloudflare؛ ارسال درخواست‌های هم‌زمان (۲۰ مجاز و درخواست ۲۱ رد شود)، بررسی شروع پنجره جدید و استقلال شمارنده کاربران. این تست عمداً تا مرحله Deploy به تعویق افتاده و برای اجرای آن اکنون Deploy نمی‌کنیم.
-- [ ] تست سرتاسری با Engine مستقرشده و بررسی سفارش در Supabase/SQLite
-
-**محدودیت مهم:** تست‌های این مخزن شبیه‌سازی‌شده‌اند و Engine یا Supabase واقعی را فراخوانی نمی‌کنند. تا زمان استقرار Engine، تست end-to-end ممکن نیست. تست‌های Rate Limiter در محیط Node با mock از SQLite statement اجرا می‌شوند؛ صحت رفتار در Runtime واقعی Cloudflare باید در مرحله Deploy با تست زنده تأیید شود؛ این مورد در چک‌لیست Deploy ثبت شده و عمداً به همان مرحله موکول شده است.
+هر Stage باید جداگانه بررسی، پیاده‌سازی، تست و مستند شود. هیچ Merge، Deploy، تغییر Production، تغییر Engine/Supabase یا تغییر تنظیمات Cloudflare account بدون تأیید صریح انجام نمی‌شود.
