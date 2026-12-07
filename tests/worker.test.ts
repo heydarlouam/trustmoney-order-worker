@@ -584,3 +584,45 @@ test("adds a trusted correlation ID and emits metadata-only structured logs", as
     console.error = originalError;
   }
 });
+
+
+test("logs Engine 5xx outcomes as metadata only without exposing upstream error bodies", async () => {
+  const token = await makeToken();
+  const jwk = await publicJwkPromise;
+  const errorLogs: string[] = [];
+  const originalError = console.error;
+  const originalLog = console.log;
+  console.error = (...args: unknown[]) => { errorLogs.push(args.map(String).join(" ")); };
+  console.log = () => undefined;
+  try {
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      if (String(input) === `${SUPABASE_URL}/auth/v1/.well-known/jwks.json`) {
+        return new Response(JSON.stringify({ keys: [jwk] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({
+        detail: "sensitive-upstream-diagnostic",
+        credential: "upstream-private-value",
+      }), { status: 503 });
+    }) as typeof fetch;
+
+    const response = await worker.fetch(request(token), env);
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), {
+      detail: "sensitive-upstream-diagnostic",
+      credential: "upstream-private-value",
+    });
+    assert.equal(errorLogs.length, 1);
+    const event = JSON.parse(errorLogs[0]!) as Record<string, unknown>;
+    assert.equal(event.event, "order_worker.request.completed");
+    assert.equal(event.status, 503);
+    assert.equal(event.outcome, "error");
+    const serializedLogs = errorLogs.join("\\n");
+    assert.equal(serializedLogs.includes("sensitive-upstream-diagnostic"), false);
+    assert.equal(serializedLogs.includes("upstream-private-value"), false);
+    assert.equal(serializedLogs.includes("engine-worker-secret"), false);
+    assert.equal(serializedLogs.includes(token), false);
+  } finally {
+    console.error = originalError;
+    console.log = originalLog;
+  }
+});
