@@ -565,7 +565,8 @@ function dropUndefined(body: OrderIntentBody): Record<string, unknown> {
 
 async function forwardToEngine(
   env: Env,
-  intent: Record<string, unknown>
+  intent: Record<string, unknown>,
+  correlationId: string
 ): Promise<Response> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8_000);
@@ -577,6 +578,7 @@ async function forwardToEngine(
         headers: {
           "content-type": "application/json",
           "x-worker-token": env.ENGINE_WORKER_TOKEN,
+          "x-correlation-id": correlationId,
         },
         body: JSON.stringify(intent),
         signal: controller.signal,
@@ -612,8 +614,11 @@ async function forwardToEngine(
 // Entry point
 // ---------------------------------------------------------------------------
 
-export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+async function handleOrderRequest(
+  request: Request,
+  env: Env,
+  correlationId: string
+): Promise<Response> {
     if (!requestOriginAllowed(request, env)) {
       return json({ error: "origin_not_allowed" }, 403, { vary: "origin" });
     }
@@ -711,7 +716,7 @@ export default {
       take_profit: body.take_profit,
     });
 
-    const engineResponse = await forwardToEngine(env, intent);
+    const engineResponse = await forwardToEngine(env, intent, correlationId);
     const headers = new Headers(engineResponse.headers);
     for (const [key, value] of Object.entries(corsHeaders(request, env))) {
       headers.set(key, value as string);
@@ -720,5 +725,47 @@ export default {
       status: engineResponse.status,
       headers,
     });
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    // Generate the correlation ID at the gateway; never trust a caller-supplied value.
+    const correlationId = crypto.randomUUID();
+    const startedAt = Date.now();
+    let response: Response;
+    try {
+      response = await handleOrderRequest(request, env, correlationId);
+    } catch {
+      response = json({ error: "internal_error" }, 500);
+    }
+
+    const headers = new Headers(response.headers);
+    headers.set("x-correlation-id", correlationId);
+    headers.append("access-control-expose-headers", "x-correlation-id");
+    const correlatedResponse = new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
+
+    // Deliberately log metadata only. Never log headers, JWTs, request bodies,
+    // user/account/order identifiers, Engine response bodies, or secret values.
+    const event = {
+      event: "order_worker.request.completed",
+      correlation_id: correlationId,
+      method: request.method,
+      path: new URL(request.url).pathname,
+      status: correlatedResponse.status,
+      duration_ms: Math.max(0, Date.now() - startedAt),
+      outcome: correlatedResponse.status >= 500 ? "error" :
+        correlatedResponse.status >= 400 ? "rejected" : "completed",
+    };
+    const serialized = JSON.stringify(event);
+    if (correlatedResponse.status >= 500) {
+      console.error(serialized);
+    } else {
+      console.log(serialized);
+    }
+    return correlatedResponse;
   },
 };
