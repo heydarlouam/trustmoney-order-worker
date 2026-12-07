@@ -66,9 +66,10 @@ const validIntent = {
 
 const env = {
   ENGINE_BASE_URL: "https://engine.test.invalid",
-  ENGINE_WORKER_TOKEN: "engine-worker-secret",
+  ENGINE_WORKER_TOKEN: "engine-worker-secret-value-at-least-32-chars",
   SUPABASE_URL,
   ALLOWED_ORIGIN: "https://app.test.invalid",
+  APP_ENV: "development" as const,
 };
 
 
@@ -289,7 +290,7 @@ test("forwards the verified JWT subject and client account ID without querying t
   const forwarded = JSON.parse(String(engineCalls[0]?.init?.body));
   assert.equal(forwarded.user_id, USER_ID);
   assert.equal(forwarded.account_id, ACCOUNT_ID);
-  assert.equal(new Headers(engineCalls[0]?.init?.headers).get("x-worker-token"), "engine-worker-secret");
+  assert.equal(new Headers(engineCalls[0]?.init?.headers).get("x-worker-token"), "engine-worker-secret-value-at-least-32-chars");
 });
 
 test("relays Engine authorization and account-state errors without a Supabase account lookup", async () => {
@@ -341,6 +342,39 @@ test("fails closed in production when the Durable Object binding is absent", asy
 });
 
 
+test("does not follow Engine redirects or forward the worker token to a redirect target", async () => {
+  const token = await makeToken();
+  const jwk = await publicJwkPromise;
+  const engineCalls: Array<{ url: string; init?: RequestInit }> = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url === `${SUPABASE_URL}/auth/v1/.well-known/jwks.json`) {
+      return new Response(JSON.stringify({ keys: [jwk] }), { status: 200 });
+    }
+    engineCalls.push({ url, init });
+    return new Response(null, {
+      status: 307,
+      headers: { location: "https://attacker.example/collect" },
+    });
+  }) as typeof fetch;
+
+  const response = await worker.fetch(request(token), env);
+  assert.equal(response.status, 502);
+  assert.deepEqual(await response.json(), {
+    error: "engine_redirect_rejected_outcome_unknown",
+    request_id: REQUEST_ID,
+    outcome: "unknown",
+    retry_with_same_request_id: true,
+  });
+  assert.equal(engineCalls.length, 1);
+  assert.equal(engineCalls[0]?.init?.redirect, "manual");
+  assert.equal(
+    new Headers(engineCalls[0]?.init?.headers).get("x-worker-token"),
+    "engine-worker-secret-value-at-least-32-chars"
+  );
+  assert.equal(engineCalls.some((call) => call.url.includes("attacker.example")), false);
+});
+
 test("does not retry ambiguous Engine timeouts and returns the original request_id", async () => {
   const token = await makeToken();
   const jwk = await publicJwkPromise;
@@ -387,4 +421,308 @@ test("does not retry Engine transport failures and marks acceptance as unknown",
     retry_with_same_request_id: true,
   });
   assert.equal(engineCalls, 1);
+});
+
+
+
+test("limits unknown-kid forced JWKS refreshes before authentication", async () => {
+  const token = await makeToken({}, { kid: "attacker-controlled-unknown-kid" });
+  const isolatedUrl = "https://jwks-unknown-kid-cooldown-test.jjzrgbbobhpjjduegeal.supabase.co";
+  let jwksCalls = 0;
+  globalThis.fetch = (async () => {
+    jwksCalls += 1;
+    return new Response(JSON.stringify({ keys: [await publicJwkPromise] }), { status: 200 });
+  }) as typeof fetch;
+
+  const isolatedEnv = { ...env, SUPABASE_URL: isolatedUrl };
+  const first = await worker.fetch(request(token), isolatedEnv);
+  assert.equal(first.status, 401);
+  assert.equal(jwksCalls, 2);
+  const second = await worker.fetch(request(token), isolatedEnv);
+  assert.equal(second.status, 401);
+  assert.equal(jwksCalls, 2);
+});
+
+test("rejects oversized JWKS responses without parsing or caching them", async () => {
+  const token = await makeToken();
+  const isolatedUrl = "https://jwks-oversized-body-test.jjzrgbbobhpjjduegeal.supabase.co";
+  globalThis.fetch = (async () =>
+    new Response("x".repeat(65 * 1024), { status: 200 })
+  ) as typeof fetch;
+  const response = await worker.fetch(request(token), { ...env, SUPABASE_URL: isolatedUrl });
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "authentication_service_unavailable" });
+});
+
+test("rejects oversized Engine responses as unknown without relaying the body", async () => {
+  const token = await makeToken();
+  const jwk = await publicJwkPromise;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    if (String(input) === `${SUPABASE_URL}/auth/v1/.well-known/jwks.json`) {
+      return new Response(JSON.stringify({ keys: [jwk] }), { status: 200 });
+    }
+    return new Response("sensitive-upstream-body-".repeat(4000), { status: 202 });
+  }) as typeof fetch;
+  const response = await worker.fetch(request(token), env);
+  assert.equal(response.status, 502);
+  assert.deepEqual(await response.json(), {
+    error: "engine_response_too_large_outcome_unknown",
+    request_id: REQUEST_ID,
+    outcome: "unknown",
+    retry_with_same_request_id: true,
+  });
+});
+
+test("returns 503 when the Supabase JWKS endpoint is unavailable", async () => {
+  const token = await makeToken();
+  // Use a distinct URL so the module-level JWKS cache cannot bypass this outage test.
+  const outageEnv = { ...env, SUPABASE_URL: `https://jwks-http-outage-test.jjzrgbbobhpjjduegeal.supabase.co` };
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    assert.equal(String(input), `${outageEnv.SUPABASE_URL}/auth/v1/.well-known/jwks.json`);
+    return new Response("unavailable", { status: 503 });
+  }) as typeof fetch;
+  const response = await worker.fetch(request(token), outageEnv);
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "authentication_service_unavailable" });
+});
+
+test("returns 503 when the Supabase JWKS request times out", async () => {
+  const token = await makeToken();
+  // Force a cache miss; the mock models AbortSignal even if it is already aborted.
+  const timeoutEnv = { ...env, SUPABASE_URL: `https://jwks-timeout-test.jjzrgbbobhpjjduegeal.supabase.co` };
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    return await new Promise<Response>((_resolve, reject) => {
+      const abort = () => {
+        const error = new Error("The operation was aborted");
+        error.name = "AbortError";
+        reject(error);
+      };
+      if (init?.signal?.aborted) {
+        abort();
+      } else {
+        init?.signal?.addEventListener("abort", abort, { once: true });
+      }
+    });
+  }) as typeof fetch;
+  const response = await worker.fetch(request(token), timeoutEnv);
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "authentication_service_unavailable" });
+});
+
+test("returns 503 for malformed JWKS key entries", async () => {
+  const token = await makeToken();
+  const malformedEnv = { ...env, SUPABASE_URL: `https://jwks-malformed-entry-test.jjzrgbbobhpjjduegeal.supabase.co` };
+  globalThis.fetch = (async () => new Response(JSON.stringify({ keys: [null] }), { status: 200 })) as typeof fetch;
+  const response = await worker.fetch(request(token), malformedEnv);
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "authentication_service_unavailable" });
+});
+
+test("returns 503 when the published JWKS contains unusable signing key material", async () => {
+  const token = await makeToken();
+  const jwk = await publicJwkPromise;
+  const malformedEnv = { ...env, SUPABASE_URL: `https://jwks-invalid-key-material-test.jjzrgbbobhpjjduegeal.supabase.co` };
+  const invalidJwk = { ...jwk, x: "!" };
+  globalThis.fetch = (async () => new Response(JSON.stringify({ keys: [invalidJwk] }), { status: 200 })) as typeof fetch;
+  const response = await worker.fetch(request(token), malformedEnv);
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "authentication_service_unavailable" });
+});
+
+test("keeps invalid JWTs as 401 when JWKS retrieval succeeds", async () => {
+  const token = await makeToken({ exp: Math.floor(Date.now() / 1000) - 10 });
+  const jwk = await publicJwkPromise;
+  globalThis.fetch = (async () => new Response(JSON.stringify({ keys: [jwk] }), { status: 200 })) as typeof fetch;
+  const response = await worker.fetch(request(token), env);
+  assert.equal(response.status, 401);
+  assert.deepEqual(await response.json(), { error: "invalid_or_expired_token" });
+});
+
+
+test("fails closed before authentication when production Engine URL is not HTTPS", async () => {
+  const token = await makeToken();
+  const invalidEnv = {
+    ...env,
+    APP_ENV: "production" as const,
+    ENGINE_BASE_URL: "http://engine.production.test.invalid",
+    RATE_LIMITER: undefined,
+  };
+  const response = await worker.fetch(request(token), invalidEnv);
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "worker_configuration_invalid" });
+});
+
+test("rejects placeholder production service URLs", async () => {
+  const token = await makeToken();
+  const invalidEnv = {
+    ...env,
+    APP_ENV: "production" as const,
+    ENGINE_BASE_URL: "https://engine.internal.example.com",
+  };
+  const response = await worker.fetch(request(token), invalidEnv);
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "worker_configuration_invalid" });
+});
+
+test("rejects malformed or non-origin CORS configuration before authentication", async () => {
+  const token = await makeToken();
+  const invalidEnv = { ...env, ALLOWED_ORIGIN: "https://app.test.invalid/unexpected-path" };
+  const response = await worker.fetch(request(token), invalidEnv);
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "worker_configuration_invalid" });
+});
+
+test("rejects an insecure Supabase JWKS URL before authentication", async () => {
+  const token = await makeToken();
+  const invalidEnv = { ...env, SUPABASE_URL: "http://jjzrgbbobhpjjduegeal.supabase.co" };
+  const response = await worker.fetch(request(token), invalidEnv);
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "worker_configuration_invalid" });
+});
+
+test("rejects empty and shorter-than-32-character Engine worker tokens", async () => {
+  const token = await makeToken();
+  for (const workerToken of ["   ", "short-secret"]) {
+    const invalidEnv = { ...env, ENGINE_WORKER_TOKEN: workerToken };
+    const response = await worker.fetch(request(token), invalidEnv);
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), { error: "worker_configuration_invalid" });
+  }
+});
+
+test("fails closed when APP_ENV is missing or is not an allowed environment", async () => {
+  const token = await makeToken();
+  const missingEnv = Object.fromEntries(
+    Object.entries(env).filter(([key]) => key !== "APP_ENV")
+  ) as unknown as typeof env;
+  const missingResponse = await worker.fetch(request(token), missingEnv);
+  assert.equal(missingResponse.status, 503);
+  assert.deepEqual(await missingResponse.json(), { error: "worker_configuration_invalid" });
+
+  const invalidEnv = { ...env, APP_ENV: "staging" as "development" };
+  const invalidResponse = await worker.fetch(request(token), invalidEnv);
+  assert.equal(invalidResponse.status, 503);
+  assert.deepEqual(await invalidResponse.json(), { error: "worker_configuration_invalid" });
+});
+
+
+test("rejects placeholder Supabase project references in production", async () => {
+  const token = await makeToken();
+  const invalidEnv = {
+    ...env,
+    APP_ENV: "production" as const,
+    SUPABASE_URL: "https://YOUR-PROJECT-REF.supabase.co",
+  };
+  const response = await worker.fetch(request(token), invalidEnv);
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "worker_configuration_invalid" });
+});
+
+test("rejects example placeholder values for the Engine worker secret", async () => {
+  const token = await makeToken();
+  const invalidEnv = { ...env, ENGINE_WORKER_TOKEN: "replace-with-the-engine-secret" };
+  const response = await worker.fetch(request(token), invalidEnv);
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "worker_configuration_invalid" });
+});
+
+
+test("adds a trusted correlation ID and emits metadata-only structured logs", async () => {
+  const token = await makeToken();
+  const jwk = await publicJwkPromise;
+  const logLines: string[] = [];
+  const originalLog = console.log;
+  const originalError = console.error;
+  let engineCorrelationId: string | null = null;
+
+  console.log = (...args: unknown[]) => { logLines.push(args.map(String).join(" ")); };
+  console.error = (...args: unknown[]) => { logLines.push(args.map(String).join(" ")); };
+  try {
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === `${SUPABASE_URL}/auth/v1/.well-known/jwks.json`) {
+        return new Response(JSON.stringify({ keys: [jwk] }), { status: 200 });
+      }
+      engineCorrelationId = new Headers(init?.headers).get("x-correlation-id");
+      return new Response(JSON.stringify({ state: "accepted_for_processing" }), { status: 202 });
+    }) as typeof fetch;
+
+    const response = await worker.fetch(request(token, validIntent, {
+      "x-correlation-id": "attacker-controlled-correlation-id",
+    }), env);
+    const responseCorrelationId = response.headers.get("x-correlation-id");
+    assert.equal(response.status, 202);
+    assert.ok(responseCorrelationId);
+    assert.match(responseCorrelationId, /^[0-9a-f-]{36}$/i);
+    assert.notEqual(responseCorrelationId, "attacker-controlled-correlation-id");
+    assert.equal(engineCorrelationId, responseCorrelationId);
+
+    assert.equal(logLines.length, 1);
+    const event = JSON.parse(logLines[0]!) as Record<string, unknown>;
+    assert.equal(event.event, "order_worker.request.completed");
+    assert.equal(event.correlation_id, responseCorrelationId);
+    assert.equal(event.method, "POST");
+    assert.equal(event.path, "/v1/order-intents");
+    assert.equal(event.status, 202);
+    assert.equal(typeof event.duration_ms, "number");
+    assert.equal(event.outcome, "completed");
+
+    const serializedLogs = logLines.join("\\n");
+    for (const sensitiveValue of [
+      token,
+      "engine-worker-secret-value-at-least-32-chars",
+      USER_ID,
+      ACCOUNT_ID,
+      REQUEST_ID,
+      "XAUUSD",
+      "0.10",
+      "attacker-controlled-correlation-id",
+    ]) {
+      assert.equal(serializedLogs.includes(sensitiveValue), false);
+    }
+  } finally {
+    console.log = originalLog;
+    console.error = originalError;
+  }
+});
+
+
+test("logs Engine 5xx outcomes as metadata only without exposing upstream error bodies", async () => {
+  const token = await makeToken();
+  const jwk = await publicJwkPromise;
+  const errorLogs: string[] = [];
+  const originalError = console.error;
+  const originalLog = console.log;
+  console.error = (...args: unknown[]) => { errorLogs.push(args.map(String).join(" ")); };
+  console.log = () => undefined;
+  try {
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      if (String(input) === `${SUPABASE_URL}/auth/v1/.well-known/jwks.json`) {
+        return new Response(JSON.stringify({ keys: [jwk] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({
+        detail: "sensitive-upstream-diagnostic",
+        credential: "upstream-private-value",
+      }), { status: 503 });
+    }) as typeof fetch;
+
+    const response = await worker.fetch(request(token), env);
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), {
+      detail: "sensitive-upstream-diagnostic",
+      credential: "upstream-private-value",
+    });
+    assert.equal(errorLogs.length, 1);
+    const event = JSON.parse(errorLogs[0]!) as Record<string, unknown>;
+    assert.equal(event.event, "order_worker.request.completed");
+    assert.equal(event.status, 503);
+    assert.equal(event.outcome, "error");
+    const serializedLogs = errorLogs.join("\\n");
+    assert.equal(serializedLogs.includes("sensitive-upstream-diagnostic"), false);
+    assert.equal(serializedLogs.includes("upstream-private-value"), false);
+    assert.equal(serializedLogs.includes("engine-worker-secret-value-at-least-32-chars"), false);
+    assert.equal(serializedLogs.includes(token), false);
+  } finally {
+    console.error = originalError;
+    console.log = originalLog;
+  }
 });

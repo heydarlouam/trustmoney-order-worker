@@ -28,7 +28,7 @@ export interface Env {
   SUPABASE_URL: string; // e.g. https://jjzrgbbobhpjjduegeal.supabase.co
   ALLOWED_ORIGIN?: string; // Comma-separated exact origins; omit for native-only clients
   RATE_LIMITER?: DurableObjectNamespace;
-  APP_ENV?: "development" | "production";
+  APP_ENV: "development" | "production";
 }
 
 // ---------------------------------------------------------------------------
@@ -53,6 +53,9 @@ const UUID_RE =
 const RATE_LIMIT_WINDOW_SECONDS = 10;
 const RATE_LIMIT_MAX_REQUESTS = 20; // per user, per window
 const MAX_REQUEST_BODY_BYTES = 16 * 1024;
+const MAX_JWKS_RESPONSE_BODY_BYTES = 64 * 1024;
+const MAX_ENGINE_RESPONSE_BODY_BYTES = 64 * 1024;
+const JWKS_UNKNOWN_KID_REFRESH_COOLDOWN_MS = 30_000;
 
 // ---------------------------------------------------------------------------
 // Small helpers
@@ -66,6 +69,35 @@ function json(body: unknown, status: number, extraHeaders?: HeadersInit): Respon
       ...extraHeaders,
     },
   });
+}
+
+async function readBoundedResponseText(response: Response, maxBytes: number): Promise<string | null> {
+  const reader = response.body?.getReader();
+  if (!reader) return "";
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        return null;
+      }
+      chunks.push(value);
+    }
+  } catch (error) {
+    await reader.cancel().catch(() => undefined);
+    throw error;
+  }
+  const bytes = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
 }
 
 async function readBoundedBody(request: Request): Promise<string | null> {
@@ -99,6 +131,78 @@ async function readBoundedBody(request: Request): Promise<string | null> {
 
 function allowedOrigins(env: Env): Set<string> {
   return new Set((env.ALLOWED_ORIGIN ?? "").split(",").map((origin) => origin.trim()).filter(Boolean));
+}
+
+/**
+ * Validate deployment configuration before processing authenticated order traffic.
+ * Never include configuration values in the response: they may contain secrets.
+ */
+function isValidRuntimeConfig(env: Env): boolean {
+  // APP_ENV is mandatory: an omitted value must never silently select development behavior.
+  if (env.APP_ENV !== "development" && env.APP_ENV !== "production") {
+    return false;
+  }
+  const production = env.APP_ENV === "production";
+  if (
+    typeof env.ENGINE_WORKER_TOKEN !== "string" ||
+    env.ENGINE_WORKER_TOKEN.length < 32 ||
+    env.ENGINE_WORKER_TOKEN.trim() === "" ||
+    env.ENGINE_WORKER_TOKEN !== env.ENGINE_WORKER_TOKEN.trim() ||
+    /replace-with|your[-_ ]/i.test(env.ENGINE_WORKER_TOKEN)
+  ) {
+    return false;
+  }
+
+  const isValidServiceUrl = (value: string, allowLocalHttp: boolean): boolean => {
+    if (typeof value !== "string" || value.trim() !== value || value === "") return false;
+    try {
+      const parsed = new URL(value);
+      const localHttp =
+        allowLocalHttp &&
+        parsed.protocol === "http:" &&
+        ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname);
+      if (parsed.protocol !== "https:" && !localHttp) return false;
+      if (parsed.username !== "" || parsed.password !== "") return false;
+      if (parsed.search !== "" || parsed.hash !== "") return false;
+      if (parsed.pathname !== "/" && parsed.pathname !== "") return false;
+      if (
+        production &&
+        (parsed.hostname === "example.com" ||
+          parsed.hostname.endsWith(".example.com") ||
+          parsed.hostname.toLowerCase().includes("your-project-ref"))
+      ) {
+        return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  if (!isValidServiceUrl(env.ENGINE_BASE_URL, !production)) return false;
+  if (!isValidServiceUrl(env.SUPABASE_URL, false)) return false;
+
+  const configuredOrigins = (env.ALLOWED_ORIGIN ?? "")
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+  for (const origin of configuredOrigins) {
+    try {
+      const parsed = new URL(origin);
+      if (
+        parsed.origin !== origin ||
+        (parsed.protocol !== "https:" && !(!production && parsed.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname))) ||
+        parsed.username !== "" ||
+        parsed.password !== "" ||
+        (production && (parsed.hostname === "example.com" || parsed.hostname.endsWith(".example.com")))
+      ) {
+        return false;
+      }
+    } catch {
+      return false;
+    }
+  }
+  return true;
 }
 
 function requestOriginAllowed(request: Request, env: Env): boolean {
@@ -161,7 +265,17 @@ interface SupabaseJwks {
 }
 
 let jwksCache: { url: string; expiresAt: number; keys: SupabaseJwk[] } | null = null;
+// Unknown-kid refreshes are attacker-triggerable before authentication succeeds.
+let lastForcedJwksRefresh: { url: string; at: number } | null = null;
 const JWKS_CACHE_TTL_MS = 5 * 60 * 1000;
+const JWKS_FETCH_TIMEOUT_MS = 4_000;
+
+class JwksUnavailableError extends Error {
+  constructor() {
+    super("jwks_service_unavailable");
+    this.name = "JwksUnavailableError";
+  }
+}
 
 function base64UrlToUint8Array(input: string): Uint8Array {
   if (!/^[A-Za-z0-9_-]+$/.test(input)) throw new Error("malformed_base64url");
@@ -183,12 +297,32 @@ async function fetchSupabaseJwks(supabaseUrl: string, forceRefresh = false): Pro
     return jwksCache.keys;
   }
 
-  const response = await fetch(url, { headers: { accept: "application/json" } });
-  if (!response.ok) throw new Error("jwks_fetch_failed");
-  const payload = (await response.json()) as SupabaseJwks;
-  if (!payload || !Array.isArray(payload.keys)) throw new Error("invalid_jwks");
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), JWKS_FETCH_TIMEOUT_MS);
+  let payload: SupabaseJwks;
+  try {
+    const response = await fetch(url, {
+      headers: { accept: "application/json" },
+      signal: controller.signal,
+    });
+    if (!response.ok) throw new JwksUnavailableError();
+    try {
+      const body = await readBoundedResponseText(response, MAX_JWKS_RESPONSE_BODY_BYTES);
+      if (body === null) throw new JwksUnavailableError();
+      payload = JSON.parse(body) as SupabaseJwks;
+    } catch {
+      throw new JwksUnavailableError();
+    }
+  } catch {
+    throw new JwksUnavailableError();
+  } finally {
+    clearTimeout(timeout);
+  }
+  if (!payload || !Array.isArray(payload.keys)) throw new JwksUnavailableError();
 
   const keys = payload.keys.filter((key) =>
+    key !== null &&
+    typeof key === "object" &&
     key.kty === "EC" &&
     key.crv === "P-256" &&
     key.alg === "ES256" &&
@@ -199,7 +333,7 @@ async function fetchSupabaseJwks(supabaseUrl: string, forceRefresh = false): Pro
     typeof key.x === "string" &&
     typeof key.y === "string"
   );
-  if (keys.length === 0) throw new Error("no_supported_jwks_keys");
+  if (keys.length === 0) throw new JwksUnavailableError();
   jwksCache = { url, keys, expiresAt: Date.now() + JWKS_CACHE_TTL_MS };
   return keys;
 }
@@ -209,18 +343,34 @@ async function findVerificationKey(supabaseUrl: string, kid: string): Promise<Cr
   let jwk = keys.find((candidate) => candidate.kid === kid);
   // A newly rotated key may not be in the short-lived cache; refresh once.
   if (!jwk) {
+    const jwksUrl = `${supabaseUrl.replace(/\/$/, "")}/auth/v1/.well-known/jwks.json`;
+    const now = Date.now();
+    if (
+      lastForcedJwksRefresh?.url === jwksUrl &&
+      now - lastForcedJwksRefresh.at < JWKS_UNKNOWN_KID_REFRESH_COOLDOWN_MS
+    ) {
+      throw new Error("unknown_signing_key");
+    }
+    // Set before awaiting fetch so concurrent unknown-kid requests cannot each refresh.
+    lastForcedJwksRefresh = { url: jwksUrl, at: now };
     keys = await fetchSupabaseJwks(supabaseUrl, true);
     jwk = keys.find((candidate) => candidate.kid === kid);
   }
   if (!jwk) throw new Error("unknown_signing_key");
 
-  return crypto.subtle.importKey(
-    "jwk",
-    jwk as JsonWebKey,
-    { name: "ECDSA", namedCurve: "P-256" },
-    false,
-    ["verify"]
-  );
+  try {
+    return await crypto.subtle.importKey(
+      "jwk",
+      jwk as JsonWebKey,
+      { name: "ECDSA", namedCurve: "P-256" },
+      false,
+      ["verify"]
+    );
+  } catch {
+    // A selected but unusable published key is an upstream JWKS failure,
+    // not evidence that the caller supplied an invalid JWT.
+    throw new JwksUnavailableError();
+  }
 }
 
 async function verifySupabaseJwt(token: string, supabaseUrl: string): Promise<SupabaseJwtClaims> {
@@ -463,24 +613,52 @@ function dropUndefined(body: OrderIntentBody): Record<string, unknown> {
 
 async function forwardToEngine(
   env: Env,
-  intent: Record<string, unknown>
+  intent: Record<string, unknown>,
+  correlationId: string
 ): Promise<Response> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8_000);
   try {
     const engineResponse = await fetch(
-      `${env.ENGINE_BASE_URL}/internal/v1/order-intents`,
+      new URL("/internal/v1/order-intents", env.ENGINE_BASE_URL).toString(),
       {
         method: "POST",
         headers: {
           "content-type": "application/json",
           "x-worker-token": env.ENGINE_WORKER_TOKEN,
+          "x-correlation-id": correlationId,
         },
         body: JSON.stringify(intent),
         signal: controller.signal,
+        // The worker token is a credential: never forward it through an HTTP redirect.
+        redirect: "manual",
       }
     );
-    const text = await engineResponse.text();
+    if (engineResponse.status >= 300 && engineResponse.status < 400) {
+      // The Engine/proxy answered, but a redirect is not an accepted order-intent result.
+      // Do not expose Location or follow it; the original request outcome is treated as unknown.
+      return json(
+        {
+          error: "engine_redirect_rejected_outcome_unknown",
+          request_id: intent.request_id,
+          outcome: "unknown",
+          retry_with_same_request_id: true,
+        },
+        502
+      );
+    }
+    const text = await readBoundedResponseText(engineResponse, MAX_ENGINE_RESPONSE_BODY_BYTES);
+    if (text === null) {
+      return json(
+        {
+          error: "engine_response_too_large_outcome_unknown",
+          request_id: intent.request_id,
+          outcome: "unknown",
+          retry_with_same_request_id: true,
+        },
+        502
+      );
+    }
     return new Response(text, {
       status: engineResponse.status,
       headers: { "content-type": "application/json; charset=utf-8" },
@@ -510,8 +688,11 @@ async function forwardToEngine(
 // Entry point
 // ---------------------------------------------------------------------------
 
-export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+async function handleOrderRequest(
+  request: Request,
+  env: Env,
+  correlationId: string
+): Promise<Response> {
     if (!requestOriginAllowed(request, env)) {
       return json({ error: "origin_not_allowed" }, 403, { vary: "origin" });
     }
@@ -523,6 +704,11 @@ export default {
     const url = new URL(request.url);
     if (url.pathname !== "/v1/order-intents" || request.method !== "POST") {
       return json({ error: "not_found" }, 404, corsHeaders(request, env));
+    }
+
+    // Fail closed on missing, malformed, or placeholder deployment settings.
+    if (!isValidRuntimeConfig(env)) {
+      return json({ error: "worker_configuration_invalid" }, 503, corsHeaders(request, env));
     }
 
     // 1) Authenticate: require a valid Supabase access token.
@@ -539,7 +725,10 @@ export default {
     let claims: SupabaseJwtClaims;
     try {
       claims = await verifySupabaseJwt(rawToken, env.SUPABASE_URL);
-    } catch {
+    } catch (error) {
+      if (error instanceof JwksUnavailableError) {
+        return json({ error: "authentication_service_unavailable" }, 503, corsHeaders(request, env));
+      }
       return json({ error: "invalid_or_expired_token" }, 401, corsHeaders(request, env));
     }
     const userId = claims.sub;
@@ -601,7 +790,7 @@ export default {
       take_profit: body.take_profit,
     });
 
-    const engineResponse = await forwardToEngine(env, intent);
+    const engineResponse = await forwardToEngine(env, intent, correlationId);
     const headers = new Headers(engineResponse.headers);
     for (const [key, value] of Object.entries(corsHeaders(request, env))) {
       headers.set(key, value as string);
@@ -610,5 +799,47 @@ export default {
       status: engineResponse.status,
       headers,
     });
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    // Generate the correlation ID at the gateway; never trust a caller-supplied value.
+    const correlationId = crypto.randomUUID();
+    const startedAt = Date.now();
+    let response: Response;
+    try {
+      response = await handleOrderRequest(request, env, correlationId);
+    } catch {
+      response = json({ error: "internal_error" }, 500);
+    }
+
+    const headers = new Headers(response.headers);
+    headers.set("x-correlation-id", correlationId);
+    headers.append("access-control-expose-headers", "x-correlation-id");
+    const correlatedResponse = new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
+
+    // Deliberately log metadata only. Never log headers, JWTs, request bodies,
+    // user/account/order identifiers, Engine response bodies, or secret values.
+    const event = {
+      event: "order_worker.request.completed",
+      correlation_id: correlationId,
+      method: request.method,
+      path: new URL(request.url).pathname,
+      status: correlatedResponse.status,
+      duration_ms: Math.max(0, Date.now() - startedAt),
+      outcome: correlatedResponse.status >= 500 ? "error" :
+        correlatedResponse.status >= 400 ? "rejected" : "completed",
+    };
+    const serialized = JSON.stringify(event);
+    if (correlatedResponse.status >= 500) {
+      console.error(serialized);
+    } else {
+      console.log(serialized);
+    }
+    return correlatedResponse;
   },
 };

@@ -1,10 +1,10 @@
 # Order Worker — Pre-production Hardening Report
 
 **Repository:** `heydarlouam/trustmoney-order-worker`  
-**Branch:** `preproduction-hardening`  
-**Pull request:** [#1 — Pre-production hardening for TrustMoney Order Worker](https://github.com/heydarlouam/trustmoney-order-worker/pull/1)  
-**Scope:** Gateway hardening and strict per-user rate limiting  
-**Deployment status:** Not deployed; PR remains Draft and unmerged.
+**Branch:** `operational-security-hardening` (stacked on `preproduction-hardening`)  
+**Pull requests:** [#1 — Pre-production hardening](https://github.com/heydarlouam/trustmoney-order-worker/pull/1); [#2 — Operational and security hardening](https://github.com/heydarlouam/trustmoney-order-worker/pull/2)  
+**Scope:** Order gateway hardening, Engine contract alignment, ambiguous-outcome handling, JWKS availability, and strict per-user rate limiting  
+**Deployment status:** Not deployed; PR #2 remains Draft and unmerged.
 
 ## 1. Scope and architecture
 
@@ -73,6 +73,13 @@ The only Worker secret required for this gateway must be set directly in Cloudfl
 - `ENGINE_WORKER_TOKEN`
 
 `SUPABASE_URL` remains a non-secret variable used only to fetch public JWKS verification keys.
+
+### Runtime environment selection — fail-closed
+
+- `APP_ENV` is mandatory and must be exactly `development` or `production`.
+- A missing or unknown value returns HTTP 503 `worker_configuration_invalid` before authentication or rate limiting.
+- The Worker must never infer Development mode from an omitted environment variable; otherwise the local in-memory rate-limit fallback and development-only HTTP exception could become reachable in a misconfigured deployment.
+- `.dev.vars.example` explicitly sets `APP_ENV=development`; the committed `wrangler.toml` production vars explicitly set `APP_ENV=production`.
 
 ## 5. Production gates still open
 
@@ -159,3 +166,147 @@ This stage does not claim live Engine end-to-end execution. Engine V3 has not ye
 - No automatic retry/backoff, request replay cache, Supabase change, Engine API change, or Cloudflare deployment was introduced.
 
 **Important client behavior:** treat HTTP 502 with `outcome=unknown` as “acceptance not confirmed,” not as proof that the order was rejected. If retrying, resend the exact original intent with its original `request_id`.
+
+
+## 11. Stage 4 — JWKS availability and authentication failure semantics
+
+- Added a four-second timeout to Supabase JWKS retrieval, including forced refresh after an unknown signing key ID.
+- JWKS network errors, non-success HTTP responses, invalid JSON, malformed key-set payloads, and unsupported/empty key sets are treated as authentication infrastructure failures.
+- Authentication infrastructure failures return HTTP 503 with the English error identifier `authentication_service_unavailable`; they are no longer misreported as invalid user credentials.
+- Invalid, expired, malformed, wrongly signed, or unknown-key JWTs continue to return HTTP 401 when JWKS retrieval itself succeeds.
+- Added deterministic tests for JWKS HTTP failure, JWKS timeout, malformed key entries, unusable published signing-key material, and invalid-token classification.
+- Corrected README's account-ownership explanation and documented actual status semantics.
+- Dependency reproducibility was addressed in Stage 5: a Node 22/npm 10 lockfile is committed as `package-lock.json`, and CI now uses `npm ci`.
+- Production URL/secrets, Cloudflare runtime checks, Engine end-to-end tests, network access hardening, observability and secret rotation remain deployment/operations gates; they are not claimed complete in this stage.
+
+
+## 12. Stage 5 — Reproducible Node dependency installation
+
+- Generated and committed `package-lock.json` using the repository's Node 22 CI environment: Node.js `22.23.5`, npm `10.9.9`.
+- The lockfile uses npm lockfile format version 3 and records exact resolved package versions, registry URLs, and integrity hashes for the dependency tree.
+- The lockfile was generated with `npm install --package-lock-only --ignore-scripts --no-audit --no-fund`; this resolves the dependency tree without running package install scripts.
+- Updated the main CI workflow to use `npm ci`, so CI installs only the committed dependency graph and fails if `package.json` and `package-lock.json` drift.
+- Removed the temporary one-time lockfile-generation workflow after successful generation. The permanent CI workflow retains read-only repository permissions.
+- Verification passed on final commit `cea1e59347e157f6dc83e0109b3196ca52024fef`: `npm ci` installed 87 packages and audited 88 with 0 vulnerabilities; TypeScript passed; all 23 unit tests passed; Wrangler 4.171.0 dry-run and Durable Object migration validation passed.
+- GitHub Actions push run [47715715027](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47715715027) and PR run [47715720002](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47715720002) both completed successfully on the final implementation commit.
+- No application source, Engine contract, Supabase schema, Cloudflare production configuration, or deployment behavior was changed in this stage.
+
+
+## 13. Stage 6 — Runtime configuration validation and Engine transport security review
+
+### Implemented
+
+- Added fail-closed runtime configuration validation before JWT authentication and order processing.
+- Invalid/missing service URLs, malformed exact CORS origins, missing/placeholder Engine worker credentials, Engine worker tokens shorter than 32 characters, and unknown `APP_ENV` values return HTTP 503 with the English error identifier `worker_configuration_invalid`; response bodies do not disclose configuration values or secrets.
+- `ENGINE_BASE_URL` must use HTTPS. HTTP is accepted only for loopback Engine URLs in non-production development.
+- `SUPABASE_URL` must use HTTPS in all environments.
+- Service URLs reject embedded credentials, query strings, fragments, and unexpected paths. Production rejects example-domain placeholders and the sample Supabase project reference.
+- `ALLOWED_ORIGIN` accepts exact serialized HTTP(S) origins only; wildcard values, credentials, paths, and production example-domain placeholders are rejected.
+- Engine endpoint construction now uses URL resolution for the fixed `/internal/v1/order-intents` path rather than string concatenation.
+- Updated README setup guidance to use `npm ci` and documented the runtime validation behavior and remaining network-security gate.
+
+### Security review finding — network-level Engine protection remains open
+
+- The Worker currently sends `X-Worker-Token` to Engine over HTTPS. This is application-level shared-secret authentication.
+- The Worker does not currently send Cloudflare Access service-token headers, and no mTLS client identity is configured in this repository.
+- Repository inspection cannot establish whether the deployed Engine origin independently enforces Cloudflare Access, mTLS, a private tunnel policy, or equivalent network restrictions. This must be verified against the actual Cloudflare Access application and Engine ingress configuration before production.
+- Do not treat the presence of `X-Worker-Token` or an `internal` hostname as proof that the Engine endpoint is network-private.
+- Enabling Cloudflare Access service-token forwarding requires confirming the Engine ingress is protected by the matching Access application and agreeing the required headers/secrets. It was intentionally not guessed or enabled in this Worker-only stage.
+- No Engine repository, Engine ingress, Cloudflare account setting, production secret, or deployment was changed.
+
+### Verification
+
+- Final implementation commit: `d49ab68aea478e023c40ec20dad9900e1e7377f5`.
+- GitHub Actions push run [47722333519](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47722333519) and pull-request run [47722338831](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47722338831) completed successfully.
+- `npm ci`: 87 packages installed; 88 audited; 0 vulnerabilities.
+- TypeScript typecheck passed.
+- Unit tests: 30 passed, 0 failed.
+- Wrangler dry-run and Durable Object migration validation passed.
+- These are CI/runtime-bundle checks, not a live Cloudflare deployment or a live Engine connectivity test.
+
+
+## 14. Stage 7 — Request correlation and safe structured logging
+
+### Implemented
+
+- Added a gateway-generated UUID correlation ID for every request handled by the Worker. Client-provided `x-correlation-id` values are intentionally ignored to prevent caller-controlled identifiers from being treated as trusted trace IDs.
+- Returned the generated ID in the response's `x-correlation-id` header and exposed that response header for browser clients.
+- Forwarded the same ID to Engine using the `x-correlation-id` request header. This is additive transport metadata; it does not change the OrderIntent JSON contract or the Engine endpoint. Engine-side log ingestion of this header requires a separate Engine change and is not claimed complete here.
+- Added one structured JSON completion event per Worker request: `order_worker.request.completed`.
+- The event contains only correlation ID, HTTP method, fixed request path, response status, elapsed milliseconds, and a coarse outcome classification.
+- HTTP 5xx completion events use `console.error`; other outcomes use `console.log`.
+- Added a generic HTTP 500 fallback for unexpected uncaught handler errors. Raw exception objects and messages are never logged or returned.
+- No JWT, Authorization header, Worker secret, request body, user/account/order identifiers, trading symbol, or Engine response body is included in application logs.
+- Added deterministic tests proving the generated ID is not caller-controlled, is forwarded to Engine, is returned to the caller, representative credentials and trading payload values do not appear in success logs, and upstream 5xx response bodies are not copied into application logs.
+
+### Verification boundary
+
+- Unit coverage validates the Worker logging contract and redaction behavior; it does not prove Cloudflare account-level log retention, Logpush delivery, alert routing, or external observability integrations.
+- Logpush, centralized retention, dashboards, and alert thresholds remain operational configuration tasks and are not claimed complete.
+- No Cloudflare account settings, production secrets, Engine code/ingress, Supabase resources, merge, or deployment were changed.
+
+
+## 15. Stage 6 corrective hardening — mandatory APP_ENV
+
+A post-implementation security review found that an omitted `APP_ENV` was implicitly treated as Development. That could allow a misconfigured deployment to use the development-only in-memory rate limiter and loopback HTTP exception.
+
+Correction:
+- `APP_ENV` is required in the Worker environment contract.
+- Only `development` and `production` are accepted.
+- Missing or unknown values fail closed with HTTP 503 `worker_configuration_invalid`.
+- `.dev.vars.example` explicitly sets `APP_ENV=development`; `wrangler.toml` explicitly sets `APP_ENV=production`.
+- Added a regression test for missing and unknown values.
+
+Verification on implementation commit `f05f8376b96ec045ca4d6ed64c1b6ce48633bcb4`:
+- Push CI [47730316439](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47730316439): passed.
+- Pull-request CI [47730320620](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47730320620): passed.
+- `npm ci`: 87 packages installed; 88 audited; 0 vulnerabilities.
+- TypeScript typecheck: passed.
+- Unit tests: **33 passed, 0 failed**.
+- Wrangler 4.171.0 dry-run and Durable Object migration validation: passed.
+
+This verifies the code on the PR branch only. It does not claim live Cloudflare Runtime, Engine E2E, merge, or deployment.
+
+
+### Engine worker-token length alignment
+
+Engine V3 defines `engine_worker_token` with a minimum length of 32 characters. The Worker now enforces the same minimum at runtime and rejects shorter values with HTTP 503 `worker_configuration_invalid`, rather than forwarding a credential that Engine itself would reject at startup/configuration. Regression coverage includes blank and short values.
+
+## Stage 8 code-level hardening — Engine redirect protection
+
+The Engine request carries the shared `X-Worker-Token`. The Worker now sets Fetch `redirect: "manual"` for this outbound request, so an Engine or intermediary 3xx response cannot cause the credential-bearing POST to be followed to another URL. Any 3xx response is converted to HTTP 502 `engine_redirect_rejected_outcome_unknown`; the `Location` value is not exposed and the caller is instructed to retry only with the same `request_id`. This preserves the no-automatic-retry and unknown-outcome contract.
+
+A regression test asserts manual redirect mode, exactly one Engine fetch, no request to the redirect destination, and the unknown-outcome response. Verification: push CI [47730718756](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47730718756) and PR CI [47730723861](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47730723861) both passed. TypeScript passed; **34 tests passed, 0 failed**; Wrangler dry-run and Durable Object migration validation passed; dependency audit found 0 vulnerabilities.
+
+
+## Stage 8 follow-up — upstream response bounds and JWKS refresh abuse resistance
+
+A final Worker-side audit identified two resource-exhaustion surfaces and one unauthenticated amplification path. The Worker now:
+
+- Caps the streamed Supabase JWKS response at 64 KiB; oversized or unreadable JWKS documents fail closed as `authentication_service_unavailable` and are not cached.
+- Caps the streamed Engine response at 64 KiB. An oversized Engine response is not relayed; the Worker returns HTTP 502 `engine_response_too_large_outcome_unknown` with the original `request_id` and the same-ID retry instruction. No automatic retry is performed.
+- Throttles unknown-`kid` forced JWKS refreshes to one per Worker isolate and Supabase project per 30 seconds. The cooldown timestamp is set before awaiting the network call, preventing concurrent unknown-`kid` requests from each forcing a refresh. Unknown keys remain rejected; this does not weaken JWT verification.
+
+Regression tests cover unknown-`kid` refresh amplification, oversized JWKS responses, and oversized Engine responses. These changes do not alter the order-intent endpoint, accepted operations, Engine authority, or Supabase data model.
+
+
+## Cross-cutting CI hardening — dependency audit and execution controls
+
+The GitHub Actions quality workflow now runs `npm audit --audit-level=high` immediately after the reproducible `npm ci` installation. Dependency vulnerabilities at High or Critical severity therefore fail CI instead of relying on a manually invoked audit.
+
+The workflow also:
+- Uses a concurrency group per pull request or branch and cancels superseded runs, reducing unnecessary Actions consumption.
+- Applies a 10-minute job timeout to prevent a stuck quality job from consuming runner time indefinitely.
+- Retains the existing read-only `contents: read` permission, TypeScript check, unit tests, Wrangler dry-run bundle, and Durable Object migration validation.
+
+Verification on workflow commit `ac5fb5c1b768398f695068675e82d9ad1d5b7a02`:
+- Push CI [47731808867](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47731808867): passed.
+- Pull-request CI [47731813984](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47731813984): passed.
+- The dependency audit, TypeScript, unit tests, and Wrangler/DO validation steps all completed successfully in both runs.
+
+This stage changes CI only. It does not change Worker runtime behavior, Cloudflare configuration, Engine, Supabase, or deployment state.
+
+
+## Final branch-head verification — 2026-12-07
+
+The current `operational-security-hardening` branch head is `4508b15dede77b1b304652dbe15aea47b9283c7f`. The current test source contains 37 test cases. The pull-request CI run [47732586013](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47732586013) completed successfully on that exact SHA, including dependency audit, TypeScript, unit tests, Wrangler bundle, and Durable Object migration validation. The corresponding push run [47732580530](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47732580530) was still pending with no job assigned at the time of this documentation update; it is not counted as a pass. No merge or deployment was performed. Engine hosting is not yet provisioned, so live ingress and E2E remain blocked.

@@ -2,16 +2,21 @@ name: Order Worker CI
 
 on:
   push:
-    branches: [main, preproduction-hardening]
+    branches: [main, preproduction-hardening, operational-security-hardening]
   pull_request:
-    branches: [main]
+    branches: [main, preproduction-hardening]
 
 permissions:
   contents: read
 
+concurrency:
+  group: order-worker-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   quality:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -20,7 +25,9 @@ jobs:
         with:
           node-version: "22"
       - name: Install dependencies
-        run: npm install
+        run: npm ci
+      - name: Dependency security audit
+        run: npm audit --audit-level=high
       - name: Type check
         run: npm run typecheck
       - name: Unit tests
