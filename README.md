@@ -181,6 +181,15 @@ curl -X POST https://<your-worker>.workers.dev/v1/order-intents \
 - ✅ تایم‌اوت صریح (۸ ثانیه) روی فراخوانی موتور تا یک Engine کند کل ورکر رو قفل نکنه.
 - ✅ سکرت‌ها هیچ‌جا در کد یا کانفیگ غیرمحرمانه قرار ندارن.
 
+## ردیابی درخواست و Logging عملیاتی
+
+- Worker برای هر درخواست یک `x-correlation-id` تصادفی و مستقل تولید می‌کند؛ مقدار ارسالی کلاینت پذیرفته نمی‌شود.
+- همین شناسه در هدر `x-correlation-id` به پاسخ کلاینت و درخواست Engine اضافه می‌شود تا دو سمت با یک شناسه قابل تطبیق باشند.
+- برای هر درخواست یک رویداد JSON با نام `order_worker.request.completed` ثبت می‌شود که فقط شامل شناسه هم‌بستگی، HTTP method، مسیر ثابت، status، مدت‌زمان اجرا و دسته‌بندی نتیجه است.
+- رویدادهای HTTP 5xx با `console.error` و سایر نتایج با `console.log` ثبت می‌شوند؛ خطاها و پاسخ‌های upstream به‌صورت خام Log نمی‌شوند.
+- JWT، Authorization header، Worker token، بدنه درخواست، user/account/order ID، نماد و پاسخ Engine عمداً وارد Log نمی‌شوند.
+- این پیاده‌سازی Structured Logging در خروجی Runtime را فراهم می‌کند؛ راه‌اندازی Logpush، نگه‌داری مرکزی، Dashboard و Alerting هنوز بخشی از تنظیمات عملیاتی Cloudflare است و در این مرحله ادعا نمی‌شود.
+
 ## موارد باقی‌مانده برای سخت‌سازی و Production
 
 موارد زیر در این شاخه به‌عنوان انجام‌شده علامت نمی‌خورند؛ هرکدام باید در فاز مستقل بررسی، پیاده‌سازی و تست شوند:
@@ -193,7 +202,7 @@ curl -X POST https://<your-worker>.workers.dev/v1/order-intents \
 | 🔴 بالا | تست End-to-End | پس از استقرار Engine V3 و پیکربندی Worker باید ثبت/ویرایش/لغو/بستن سفارش با حساب واقعی آزمایشی بررسی شود. |
 | 🟠 متوسط | محافظت مستقل مسیر Worker به Engine | هنوز Cloudflare Access یا mTLS در کد/مقصد فعال و تأیید نشده است. `X-Worker-Token` یک لایه احراز هویت برنامه‌ای است و به‌تنهایی اثبات‌کننده محدود بودن دسترسی شبکه‌ای به Engine نیست؛ باید روی مقصد Engine نیز Access یا mTLS enforce شود. |
 | 🟠 متوسط | Runbook چرخش Secretها | روش امن rotation برای `ENGINE_WORKER_TOKEN` باید تعریف و تمرین شود. |
-| 🟡 پایین | Logging و alerting ساخت‌یافته | اتصال Logpush یا ابزار observability و تعریف هشدارهای عملیاتی. |
+| 🟡 پایین | انتقال و هشداردهی Logها | Structured JSON logging و correlation ID در Stage 7 پیاده‌سازی شده؛ اتصال Logpush، نگه‌داری مرکزی، Dashboard و Alerting هنوز نیازمند تنظیمات عملیاتی Cloudflare است. |
 | 🟡 پایین | جلوگیری از replay در لایه Gateway | نیازمندی و راهکار nonce/idempotency در Gateway باید با idempotency موتور و Supabase هماهنگ شود؛ نباید فقط یک cache موازی و ناسازگار اضافه شود. |
 | 🟡 پایین | جلوگیری از drift قرارداد سفارش | اعتبارسنجی TypeScript باید با مدل `OrderIntent` در Engine همگام بماند؛ در حال حاضر schema مشترک خودکار بین دو مخزن وجود ندارد. |
 
