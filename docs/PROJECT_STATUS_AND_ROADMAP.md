@@ -385,6 +385,20 @@ This is PR-branch verification; no live Cloudflare Runtime, Engine E2E, merge, o
 - [x] Reject all Engine 3xx responses without following or exposing `Location`.
 - [x] Report an unknown outcome and require any retry to reuse the same request ID.
 - [x] Add a regression test asserting one outbound request and no redirect-target request.
-- [ ] Verify the implementation commit with CI before closing this code-level item.
+- [x] Verify the implementation commit with CI before closing this code-level item.
 
 This is independent of Runflare ingress configuration. It does not replace private-origin or Access enforcement.
+
+
+### Stage 8 redirect protection verification (2026-12-07)
+
+Implementation commit: `aeb189ec549801eca08567d0f35d3eca1cee09c1`.
+
+- Push CI [47730718756](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47730718756): passed.
+- PR CI [47730723861](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47730723861): passed.
+- Dependency audit: 0 vulnerabilities.
+- TypeScript: passed.
+- Unit tests: **34 passed, 0 failed**.
+- Wrangler dry-run and Durable Object migration validation: passed.
+
+The redirect-protection code-level item is complete. Runflare ingress isolation and Access enforcement remain a separate blocked Stage 8 item; no deployment or merge was performed.

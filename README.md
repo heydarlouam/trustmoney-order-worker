@@ -89,7 +89,7 @@ sequenceDiagram
 
 - npm ci: 87 packages installed; 88 audited; 0 vulnerabilities.
 - TypeScript typecheck: passed.
-- Unit tests: **33 passed, 0 failed**.
+- Unit tests: **34 passed, 0 failed**.
 - Wrangler 4.171.0 dry-run: passed.
 - Durable Object migration validation: passed.
 
@@ -154,3 +154,9 @@ Worker تنظیمات را fail-closed اعتبارسنجی می‌کند. در 
 ## مجوز تغییر و انتشار
 
 هر Stage باید جداگانه بررسی، پیاده‌سازی، تست و مستند شود. هیچ Merge، Deploy، تغییر Production، تغییر Engine/Supabase یا تغییر تنظیمات Cloudflare account بدون تأیید صریح انجام نمی‌شود.
+
+
+آخرین اصلاح امنیتی کد در commit `aeb189ec549801eca08567d0f35d3eca1cee09c1`:
+- جلوگیری از دنبال‌کردن HTTP Redirect در درخواست حاوی `X-Worker-Token`.
+- پاسخ 3xx موتور بدون افشای `Location` به خطای `engine_redirect_rejected_outcome_unknown` تبدیل می‌شود.
+- CI: 34 تست موفق، TypeScript موفق، Wrangler dry-run و DO migration موفق، 0 آسیب‌پذیری dependency.
