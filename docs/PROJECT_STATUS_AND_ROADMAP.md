@@ -421,7 +421,7 @@ Verification on final audit commit `56b171eb7e062f71ad1d62905be9a5666d015d90`:
 This completes the Worker-code audit follow-up. Runflare Engine-origin ingress isolation/Access enforcement remains an external pre-production gate. No merge, deployment, Cloudflare account configuration, or Engine/Supabase changes were made.
 
 
-## Stage 9 — CI dependency audit and execution controls (completed)
+## Cross-cutting CI hardening — completed
 
 - [x] Add mandatory `npm audit --audit-level=high` to the normal GitHub Actions quality workflow.
 - [x] Cancel superseded runs within the same PR/branch concurrency group to reduce wasted Actions minutes.
