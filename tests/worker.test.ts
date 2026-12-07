@@ -424,6 +424,55 @@ test("does not retry Engine transport failures and marks acceptance as unknown",
 });
 
 
+
+test("limits unknown-kid forced JWKS refreshes before authentication", async () => {
+  const token = await makeToken({}, { kid: "attacker-controlled-unknown-kid" });
+  const isolatedUrl = "https://jwks-unknown-kid-cooldown-test.jjzrgbbobhpjjduegeal.supabase.co";
+  let jwksCalls = 0;
+  globalThis.fetch = (async () => {
+    jwksCalls += 1;
+    return new Response(JSON.stringify({ keys: [await publicJwkPromise] }), { status: 200 });
+  }) as typeof fetch;
+
+  const isolatedEnv = { ...env, SUPABASE_URL: isolatedUrl };
+  const first = await worker.fetch(request(token), isolatedEnv);
+  assert.equal(first.status, 401);
+  assert.equal(jwksCalls, 2);
+  const second = await worker.fetch(request(token), isolatedEnv);
+  assert.equal(second.status, 401);
+  assert.equal(jwksCalls, 2);
+});
+
+test("rejects oversized JWKS responses without parsing or caching them", async () => {
+  const token = await makeToken();
+  const isolatedUrl = "https://jwks-oversized-body-test.jjzrgbbobhpjjduegeal.supabase.co";
+  globalThis.fetch = (async () =>
+    new Response("x".repeat(65 * 1024), { status: 200 })
+  ) as typeof fetch;
+  const response = await worker.fetch(request(token), { ...env, SUPABASE_URL: isolatedUrl });
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "authentication_service_unavailable" });
+});
+
+test("rejects oversized Engine responses as unknown without relaying the body", async () => {
+  const token = await makeToken();
+  const jwk = await publicJwkPromise;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    if (String(input) === `${SUPABASE_URL}/auth/v1/.well-known/jwks.json`) {
+      return new Response(JSON.stringify({ keys: [jwk] }), { status: 200 });
+    }
+    return new Response("sensitive-upstream-body-".repeat(4000), { status: 202 });
+  }) as typeof fetch;
+  const response = await worker.fetch(request(token), env);
+  assert.equal(response.status, 502);
+  assert.deepEqual(await response.json(), {
+    error: "engine_response_too_large_outcome_unknown",
+    request_id: REQUEST_ID,
+    outcome: "unknown",
+    retry_with_same_request_id: true,
+  });
+});
+
 test("returns 503 when the Supabase JWKS endpoint is unavailable", async () => {
   const token = await makeToken();
   // Use a distinct URL so the module-level JWKS cache cannot bypass this outage test.
