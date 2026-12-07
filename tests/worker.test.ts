@@ -393,7 +393,7 @@ test("does not retry Engine transport failures and marks acceptance as unknown",
 test("returns 503 when the Supabase JWKS endpoint is unavailable", async () => {
   const token = await makeToken();
   // Use a distinct URL so the module-level JWKS cache cannot bypass this outage test.
-  const outageEnv = { ...env, SUPABASE_URL: `${SUPABASE_URL}/jwks-http-outage-test` };
+  const outageEnv = { ...env, SUPABASE_URL: `https://jwks-http-outage-test.jjzrgbbobhpjjduegeal.supabase.co` };
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     assert.equal(String(input), `${outageEnv.SUPABASE_URL}/auth/v1/.well-known/jwks.json`);
     return new Response("unavailable", { status: 503 });
@@ -406,7 +406,7 @@ test("returns 503 when the Supabase JWKS endpoint is unavailable", async () => {
 test("returns 503 when the Supabase JWKS request times out", async () => {
   const token = await makeToken();
   // Force a cache miss; the mock models AbortSignal even if it is already aborted.
-  const timeoutEnv = { ...env, SUPABASE_URL: `${SUPABASE_URL}/jwks-timeout-test` };
+  const timeoutEnv = { ...env, SUPABASE_URL: `https://jwks-timeout-test.jjzrgbbobhpjjduegeal.supabase.co` };
   globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
     return await new Promise<Response>((_resolve, reject) => {
       const abort = () => {
@@ -428,7 +428,7 @@ test("returns 503 when the Supabase JWKS request times out", async () => {
 
 test("returns 503 for malformed JWKS key entries", async () => {
   const token = await makeToken();
-  const malformedEnv = { ...env, SUPABASE_URL: `${SUPABASE_URL}/jwks-malformed-entry-test` };
+  const malformedEnv = { ...env, SUPABASE_URL: `https://jwks-malformed-entry-test.jjzrgbbobhpjjduegeal.supabase.co` };
   globalThis.fetch = (async () => new Response(JSON.stringify({ keys: [null] }), { status: 200 })) as typeof fetch;
   const response = await worker.fetch(request(token), malformedEnv);
   assert.equal(response.status, 503);
@@ -438,7 +438,7 @@ test("returns 503 for malformed JWKS key entries", async () => {
 test("returns 503 when the published JWKS contains unusable signing key material", async () => {
   const token = await makeToken();
   const jwk = await publicJwkPromise;
-  const malformedEnv = { ...env, SUPABASE_URL: `${SUPABASE_URL}/jwks-invalid-key-material-test` };
+  const malformedEnv = { ...env, SUPABASE_URL: `https://jwks-invalid-key-material-test.jjzrgbbobhpjjduegeal.supabase.co` };
   const invalidJwk = { ...jwk, x: "!" };
   globalThis.fetch = (async () => new Response(JSON.stringify({ keys: [invalidJwk] }), { status: 200 })) as typeof fetch;
   const response = await worker.fetch(request(token), malformedEnv);
