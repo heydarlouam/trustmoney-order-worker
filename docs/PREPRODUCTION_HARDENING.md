@@ -285,6 +285,6 @@ A final Worker-side audit identified two resource-exhaustion surfaces and one un
 
 - Caps the streamed Supabase JWKS response at 64 KiB; oversized or unreadable JWKS documents fail closed as `authentication_service_unavailable` and are not cached.
 - Caps the streamed Engine response at 64 KiB. An oversized Engine response is not relayed; the Worker returns HTTP 502 `engine_response_too_large_outcome_unknown` with the original `request_id` and the same-ID retry instruction. No automatic retry is performed.
-- Throttles unknown-`kid` forced JWKS refreshes to one per Supabase project per 30 seconds. The cooldown timestamp is set before awaiting the network call, preventing concurrent unknown-`kid` requests from each forcing a refresh. Unknown keys remain rejected; this does not weaken JWT verification.
+- Throttles unknown-`kid` forced JWKS refreshes to one per Worker isolate and Supabase project per 30 seconds. The cooldown timestamp is set before awaiting the network call, preventing concurrent unknown-`kid` requests from each forcing a refresh. Unknown keys remain rejected; this does not weaken JWT verification.
 
 Regression tests cover unknown-`kid` refresh amplification, oversized JWKS responses, and oversized Engine responses. These changes do not alter the order-intent endpoint, accepted operations, Engine authority, or Supabase data model.
