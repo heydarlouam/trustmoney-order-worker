@@ -288,3 +288,20 @@ A final Worker-side audit identified two resource-exhaustion surfaces and one un
 - Throttles unknown-`kid` forced JWKS refreshes to one per Worker isolate and Supabase project per 30 seconds. The cooldown timestamp is set before awaiting the network call, preventing concurrent unknown-`kid` requests from each forcing a refresh. Unknown keys remain rejected; this does not weaken JWT verification.
 
 Regression tests cover unknown-`kid` refresh amplification, oversized JWKS responses, and oversized Engine responses. These changes do not alter the order-intent endpoint, accepted operations, Engine authority, or Supabase data model.
+
+
+## Stage 9 — CI dependency audit and execution controls
+
+The GitHub Actions quality workflow now runs `npm audit --audit-level=high` immediately after the reproducible `npm ci` installation. Dependency vulnerabilities at High or Critical severity therefore fail CI instead of relying on a manually invoked audit.
+
+The workflow also:
+- Uses a concurrency group per pull request or branch and cancels superseded runs, reducing unnecessary Actions consumption.
+- Applies a 10-minute job timeout to prevent a stuck quality job from consuming runner time indefinitely.
+- Retains the existing read-only `contents: read` permission, TypeScript check, unit tests, Wrangler dry-run bundle, and Durable Object migration validation.
+
+Verification on workflow commit `ac5fb5c1b768398f695068675e82d9ad1d5b7a02`:
+- Push CI [47731808867](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47731808867): passed.
+- Pull-request CI [47731813984](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47731813984): passed.
+- The dependency audit, TypeScript, unit tests, and Wrangler/DO validation steps all completed successfully in both runs.
+
+This stage changes CI only. It does not change Worker runtime behavior, Cloudflare configuration, Engine, Supabase, or deployment state.
