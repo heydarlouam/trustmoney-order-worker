@@ -111,14 +111,14 @@ Worker تنها gateway سفارشات است و endpoint داخلی Engine آن
 
 آخرین شواهد ثبت‌شده برای head شاخه `operational-security-hardening`:
 
-- Commit: `bf079bdf7581fbd9f1fea22ceacc8057e7ea635c`
+- Commit: `f05f8376b96ec045ca4d6ed64c1b6ce48633bcb4`
 - `npm ci`: تعداد 87 package نصب؛ 88 package بررسی؛ 0 vulnerability.
 - TypeScript typecheck: موفق.
 - Unit tests: **33 passed, 0 failed**.
 - Wrangler 4.171.0 dry-run bundle: موفق.
 - Durable Object migration validation: موفق.
-- CI push: [47730000974](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47730000974)
-- CI PR: [47730006733](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47730006733)
+- CI push: [47730316439](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47730316439)
+- CI PR: [47730320620](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47730320620)
 
 **محدودیت شواهد:** این‌ها تست‌های CI، unit و bundle validation هستند؛ تست زنده Cloudflare Runtime، اتصال واقعی به Engine یا E2E با Supabase محسوب نمی‌شوند.
 
@@ -130,7 +130,7 @@ Worker تنها gateway سفارشات است و endpoint داخلی Engine آن
 | PR #1 | Open / Draft؛ base شاخه اصلی توسعه پیش‌تولید |
 | PR #2 | Open / Draft؛ stacked روی شاخه PR #1 |
 | ترتیب ادغام در آینده | ابتدا PR #1، سپس PR #2 |
-| آخرین head شناخته‌شده PR #2 | `bf079bdf7581fbd9f1fea22ceacc8057e7ea635c` |
+| آخرین commit کد Worker (پیش از مستندات نهایی) | `f05f8376b96ec045ca4d6ed64c1b6ce48633bcb4` |
 | Merge | انجام نشده |
 | Cloudflare Deploy | انجام نشده |
 
@@ -260,7 +260,7 @@ Worker تنها gateway سفارشات است و endpoint داخلی Engine آن
 این بخش در بازبینی 2026-12-07 اضافه شده تا نقطه شروع ادامه کار روشن باشد:
 
 - **Baseline توسعه:** پیاده‌سازی Worker و سخت‌سازی اولیه در Stage 1 تا Stage 7.
-- **آخرین شواهد ثبت‌شده:** commit `bf079bdf7581fbd9f1fea22ceacc8057e7ea635c`، تعداد 32 تست موفق، TypeScript موفق، npm audit بدون vulnerability، Wrangler dry-run و DO migration validation موفق.
+- **آخرین شواهد ثبت‌شده:** commit `f05f8376b96ec045ca4d6ed64c1b6ce48633bcb4`، تعداد 32 تست موفق، TypeScript موفق، npm audit بدون vulnerability، Wrangler dry-run و DO migration validation موفق.
 - **وضعیت انتشار:** PR #1 و PR #2 در آخرین snapshot باز و Draft؛ PR #2 روی PR #1 ساخته شده؛ main بدون این تغییرات؛ هیچ Merge یا Deploy انجام نشده است.
 - **مهم‌ترین ریسک حل‌نشده:** امنیت شبکه‌ای ingress موتور هنوز اثبات نشده و `X-Worker-Token` به‌تنهایی network isolation نیست.
 - **اقدام بعدی مجاز:** ادامه Stage 8 با بررسی read-only مسیر ingress در Runflare؛ میزبان مشخص شده اما public/private بودن origin و policy شبکه هنوز اثبات نشده است. هر تغییر واقعی نیازمند تأیید جداگانه است.
@@ -353,9 +353,9 @@ A read-only review of `src/worker.ts` found that `APP_ENV` was optional. When om
 - Added a regression test covering both missing and unknown values.
 - No order-intent payload, Engine API, Supabase schema, rate-limit policy, Cloudflare account configuration, production secret, merge, or deployment behavior was otherwise changed.
 
-**Verification — commit `bf079bdf7581fbd9f1fea22ceacc8057e7ea635c`:**
-- Push CI [47730000974](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47730000974): passed.
-- Pull-request CI [47730006733](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47730006733): passed.
+**Verification — commit `f05f8376b96ec045ca4d6ed64c1b6ce48633bcb4`:**
+- Push CI [47730316439](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47730316439): passed.
+- Pull-request CI [47730320620](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47730320620): passed.
 - `npm ci`: 87 packages installed; 88 audited; 0 vulnerabilities.
 - TypeScript typecheck: passed.
 - Unit tests: **33 passed, 0 failed**.
@@ -366,4 +366,14 @@ The corrective code is CI-verified on the PR branch. Live Cloudflare Runtime, En
 
 ### Engine credential contract cross-check (2026-12-07)
 
-A direct read of Engine V3 `main` `src/trustmoney_engine/config.py` confirmed `engine_worker_token: str = Field(min_length=32)`. The Worker runtime validator now enforces the same 32-character minimum. Blank and short-token regression cases are covered. CI verification for this follow-up commit is pending.
+A direct read of Engine V3 `main` `src/trustmoney_engine/config.py` confirmed `engine_worker_token: str = Field(min_length=32)`. The Worker runtime validator now enforces the same 32-character minimum. Blank and short-token regression cases are covered.
+
+**Verification — commit `f05f8376b96ec045ca4d6ed64c1b6ce48633bcb4`:**
+- Push CI [47730316439](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47730316439): passed.
+- Pull-request CI [47730320620](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47730320620): passed.
+- TypeScript typecheck: passed.
+- Unit tests: **33 passed, 0 failed**.
+- Wrangler 4.171.0 dry-run and Durable Object migration validation: passed.
+- Dependency audit in CI: 0 vulnerabilities.
+
+This is PR-branch verification; no live Cloudflare Runtime, Engine E2E, merge, or deployment is claimed.

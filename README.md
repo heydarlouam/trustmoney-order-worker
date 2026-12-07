@@ -85,7 +85,7 @@ sequenceDiagram
 
 ## وضعیت تست آخرین نسخه ثبت‌شده
 
-Commit شاخه توسعه: bf079bdf7581fbd9f1fea22ceacc8057e7ea635c
+آخرین commit کد Worker: f05f8376b96ec045ca4d6ed64c1b6ce48633bcb4
 
 - npm ci: 87 packages installed; 88 audited; 0 vulnerabilities.
 - TypeScript typecheck: passed.
@@ -94,8 +94,8 @@ Commit شاخه توسعه: bf079bdf7581fbd9f1fea22ceacc8057e7ea635c
 - Durable Object migration validation: passed.
 
 CI:
-- [Push run 47730000974](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47723374275)
-- [PR run 47730006733](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47723384159)
+- [Push run 47730316439](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47723374275)
+- [PR run 47730320620](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47723384159)
 
 این شواهد CI و تست واحد هستند؛ تست Cloudflare Runtime واقعی، اتصال زنده Engine یا E2E نیستند.
 

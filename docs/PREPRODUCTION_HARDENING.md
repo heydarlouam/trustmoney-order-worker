@@ -257,9 +257,9 @@ Correction:
 - `.dev.vars.example` explicitly sets `APP_ENV=development`; `wrangler.toml` explicitly sets `APP_ENV=production`.
 - Added a regression test for missing and unknown values.
 
-Verification on implementation commit `bf079bdf7581fbd9f1fea22ceacc8057e7ea635c`:
-- Push CI [47730000974](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47730000974): passed.
-- Pull-request CI [47730006733](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47730006733): passed.
+Verification on implementation commit `f05f8376b96ec045ca4d6ed64c1b6ce48633bcb4`:
+- Push CI [47730316439](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47730316439): passed.
+- Pull-request CI [47730320620](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47730320620): passed.
 - `npm ci`: 87 packages installed; 88 audited; 0 vulnerabilities.
 - TypeScript typecheck: passed.
 - Unit tests: **33 passed, 0 failed**.
