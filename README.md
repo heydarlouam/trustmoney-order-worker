@@ -15,6 +15,22 @@
 
 **[تاریخچه، وضعیت فعلی و نقشه راه تا Production](docs/PROJECT_STATUS_AND_ROADMAP.md)**
 
+### داشبورد مراحل
+
+| مرحله | وضعیت |
+|---|---|
+| Stage 1–7 — پیاده‌سازی و سخت‌سازی اولیه | [x] تکمیل و CI تأیید شده |
+| Stage 8 — امنیت ingress بین Worker و Engine | [ ] باز؛ اقدام بعدی فقط بررسی read-only |
+| Stage 9 — اتصال و E2E در Staging | [ ] باز |
+| Stage 10 — Replay-stable idempotency در Engine | [ ] باز؛ وابسته به Engine PR #27 |
+| Stage 11 — تست Durable Object در Runtime واقعی | [ ] باز |
+| Stage 12 — Logpush و Monitoring | [ ] باز |
+| Stage 13 — تنظیمات و Secret Management | [ ] باز |
+| Stage 14 — Final Review، Merge و Deploy | [ ] باز؛ نیازمند تأیید صریح |
+
+**یادآوری:** تکمیل Stageهای 1–7 به معنی Production-ready بودن نیست. Merge و Deploy انجام نشده‌اند.
+
+
 گزارش فنی جزئیات سخت‌سازی نیز در [PREPRODUCTION_HARDENING.md](docs/PREPRODUCTION_HARDENING.md) قرار دارد.
 
 ## هدف و مسئولیت Worker
