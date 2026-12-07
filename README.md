@@ -27,7 +27,7 @@
 | Stage 11 — تست Durable Object در Runtime واقعی | [ ] باز |
 | Stage 12 — Logpush و Monitoring | [ ] باز |
 | Stage 13 — تنظیمات و Secret Management | [ ] باز |
-| Stage 14 — Final Review، Merge و Deploy | [ ] باز؛ نیازمند تأیید صریح |
+| Stage 14 — Final Review و Deploy کنترل‌شده | [ ] باز؛ Merge کد انجام شده، انتشار نیازمند تأیید صریح است |
 
 **یادآوری:** سخت‌سازی کد Worker به معنی Production-ready بودن نیست. ingress شبکه‌ای، E2E، idempotency سمت Engine، Runtime واقعی و کنترل‌های عملیاتی هنوز gate دارند. PRهای #1 و #2 در `main` ادغام شده‌اند؛ Deploy انجام نشده است.
 
