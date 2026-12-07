@@ -1,7 +1,7 @@
 # TrustMoney Order Worker — Project Status & Roadmap
 
 > سند مرجع وضعیت پروژه، تاریخچه تصمیم‌ها، کارهای تکمیل‌شده و مسیر تا آماده‌سازی/انتشار.  
-> آخرین بازبینی مستندات: 2026-12-07 (به‌روزرسانی وضعیت زیرساخت)  
+> آخرین بازبینی مستندات: 2026-12-07 (تطبیق main، CI و قرارداد Engine V3)  
 > وضعیت کلی: **Pre-production hardening — blocked on Engine hosting and external runtime gates**
 
 ## 1. هدف و نقطه شروع پروژه
@@ -126,11 +126,11 @@ Worker تنها gateway سفارشات است و endpoint داخلی Engine آن
 
 | مورد | وضعیت |
 |---|---|
-| `main` | شامل هر دو PR؛ SHA فعلی `cd4da97ae81327064be89642800cdca2e94b51b6` |
+| `main` | شامل PRهای #1/#2 و docs PR #3؛ SHA فعلی `a6bbec493c3deba49602c5e6a7f24b2570684be4` |
 | PR #1 | Merged — commit `515c7a5751196f3c2316f4b4272f86f98ffe5c97` |
 | PR #2 | Merged — commit `cd4da97ae81327064be89642800cdca2e94b51b6` |
-| شاخه‌های `preproduction-hardening` و `operational-security-hardening` | حذف شده؛ در آخرین بررسی فقط `main` باقی است |
-| Main CI | run [47733303298](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47733303298) موفق |
+| شاخه‌های `preproduction-hardening` و `operational-security-hardening` | حذف شده؛ `docs/post-merge-status-sync` هنوز کنار `main` باقی است |
+| Main CI | run [47734614060](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47734614060) روی SHA فعلی موفق؛ همه مراحل quality موفق |
 | Cloudflare Deploy | انجام نشده |
 
 PRها: [#1](https://github.com/heydarlouam/trustmoney-order-worker/pull/1) و [#2](https://github.com/heydarlouam/trustmoney-order-worker/pull/2).
@@ -139,10 +139,19 @@ PRها: [#1](https://github.com/heydarlouam/trustmoney-order-worker/pull/1) و [
 
 ## 6. نقشه راه باقی‌مانده تا Production
 
+### تطبیق قرارداد Worker با Engine V3 — بازبینی 2026-12-07
+- [x] Engine V3 روی `main` مسیر `POST /internal/v1/order-intents` را با `X-Worker-Token` ارائه می‌کند.
+- [x] نام فیلدهای `OrderIntent`، چهار operation و فیلدهای شناسه با payload allowlist در Worker تطبیق داده شدند.
+- [x] CI آخرین Worker main (`a6bbec4`) موفق است؛ 37 تست واحد در فایل تست و تمام مراحل CI سبز هستند.
+- [ ] تست زنده Worker→Engine و E2E؛ تا زمان تهیه و راه‌اندازی سرور Engine قابل انجام نیست.
+- [ ] replay-stable کامل؛ وابسته به ادغام Engine PR #26.
+
+**وضعیت فعلی:** در بازبینی کد Worker، نقص مستقلی که نیازمند تغییر runtime code باشد پیدا نشد. کارهای باز Worker عمدتاً وابستگی Engine، راه‌اندازی محیط و تست واقعی هستند.
+
 هر Stage باید مستقل انجام شود: بررسی → تصمیم → پیاده‌سازی → تست → مستندسازی → بازبینی. تا بسته‌شدن یک Stage سراغ Stage بعدی نمی‌رویم.
 
 ### Stage 8 — محافظت شبکه‌ای Worker → Engine
-**وضعیت: [ ] باز — اقدام بعدی**
+**وضعیت: [ ] به تعویق افتاده طبق تصمیم کاربر؛ فعلاً مانع تکمیل کدنویسی Worker نیست و پیش از Production دوباره بررسی می‌شود.**
 
 - [ ] بررسی read-only کد Engine و مسیر ingress فعلی.
 - [ ] مشخص کردن اینکه Engine پشت Cloudflare Access، Tunnel، firewall یا ingress عمومی است.
@@ -170,10 +179,10 @@ PRها: [#1](https://github.com/heydarlouam/trustmoney-order-worker/pull/1) و [
 - [ ] ثبت نتایج و شناسه‌های تست غیرحساس؛ عدم استفاده از حساب Production.
 
 ### Stage 10 — Replay-stable Idempotency در هماهنگی با Engine
-**وضعیت: [ ] باز — وابستگی Engine**
+**وضعیت: [ ] باز — وابسته به Engine PR #26؛ PR #27 بسته و به‌عنوان superseded اعلام شده است.**
 
-- [ ] بازبینی مجدد Engine PR #27 و وضعیت فعلی آن.
-- [ ] اطمینان از اینکه receipt تکراری پیش از precheckهای mutable بازار resolve می‌شود.
+- [ ] تکمیل و ادغام Engine PR #26 (Draft/open و روی stack وابسته به PRهای قبلی)؛ PR #27 به‌تنهایی نباید merge شود.
+- [ ] اطمینان از اینکه receipt تکراری پیش از precheckهای mutable بازار resolve می‌شود؛ این رفتار در PR #26 پیاده‌سازی شده اما هنوز روی Engine main نیست.
 - [ ] همان `request_id` و payload یکسان، پاسخ پذیرش اولیه را بازپخش کند.
 - [ ] استفاده مجدد از همان ID با user/operation/payload متفاوت رد شود.
 - [ ] تست تغییر وضعیت بازار بین درخواست اولیه و retry.
