@@ -525,3 +525,62 @@ test("rejects example placeholder values for the Engine worker secret", async ()
   assert.equal(response.status, 503);
   assert.deepEqual(await response.json(), { error: "worker_configuration_invalid" });
 });
+
+
+test("adds a trusted correlation ID and emits metadata-only structured logs", async () => {
+  const token = await makeToken();
+  const jwk = await publicJwkPromise;
+  const logLines: string[] = [];
+  const originalLog = console.log;
+  const originalError = console.error;
+  let engineCorrelationId: string | null = null;
+
+  console.log = (...args: unknown[]) => { logLines.push(args.map(String).join(" ")); };
+  console.error = (...args: unknown[]) => { logLines.push(args.map(String).join(" ")); };
+  try {
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === `${SUPABASE_URL}/auth/v1/.well-known/jwks.json`) {
+        return new Response(JSON.stringify({ keys: [jwk] }), { status: 200 });
+      }
+      engineCorrelationId = new Headers(init?.headers).get("x-correlation-id");
+      return new Response(JSON.stringify({ state: "accepted_for_processing" }), { status: 202 });
+    }) as typeof fetch;
+
+    const response = await worker.fetch(request(token, validIntent, {
+      "x-correlation-id": "attacker-controlled-correlation-id",
+    }), env);
+    const responseCorrelationId = response.headers.get("x-correlation-id");
+    assert.equal(response.status, 202);
+    assert.ok(responseCorrelationId);
+    assert.match(responseCorrelationId, /^[0-9a-f-]{36}$/i);
+    assert.notEqual(responseCorrelationId, "attacker-controlled-correlation-id");
+    assert.equal(engineCorrelationId, responseCorrelationId);
+
+    assert.equal(logLines.length, 1);
+    const event = JSON.parse(logLines[0]!) as Record<string, unknown>;
+    assert.equal(event.event, "order_worker.request.completed");
+    assert.equal(event.correlation_id, responseCorrelationId);
+    assert.equal(event.method, "POST");
+    assert.equal(event.path, "/v1/order-intents");
+    assert.equal(event.status, 202);
+    assert.equal(typeof event.duration_ms, "number");
+    assert.equal(event.outcome, "completed");
+
+    const serializedLogs = logLines.join("\\n");
+    for (const sensitiveValue of [
+      token,
+      "engine-worker-secret",
+      USER_ID,
+      ACCOUNT_ID,
+      REQUEST_ID,
+      "XAUUSD",
+      "0.10",
+      "attacker-controlled-correlation-id",
+    ]) {
+      assert.equal(serializedLogs.includes(sensitiveValue), false);
+    }
+  } finally {
+    console.log = originalLog;
+    console.error = originalError;
+  }
+});
