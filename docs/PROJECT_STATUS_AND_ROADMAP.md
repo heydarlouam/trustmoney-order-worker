@@ -111,14 +111,14 @@ Worker تنها gateway سفارشات است و endpoint داخلی Engine آن
 
 آخرین شواهد ثبت‌شده برای head شاخه `operational-security-hardening`:
 
-- Commit: `e2fef1b38c4de3f5aaa68153d043035f607bfb74`
+- Commit: `bf079bdf7581fbd9f1fea22ceacc8057e7ea635c`
 - `npm ci`: تعداد 87 package نصب؛ 88 package بررسی؛ 0 vulnerability.
 - TypeScript typecheck: موفق.
-- Unit tests: **32 passed, 0 failed**.
+- Unit tests: **33 passed, 0 failed**.
 - Wrangler 4.171.0 dry-run bundle: موفق.
 - Durable Object migration validation: موفق.
-- CI push: [47723374275](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47723374275)
-- CI PR: [47723384159](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47723384159)
+- CI push: [47730000974](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47730000974)
+- CI PR: [47730006733](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47730006733)
 
 **محدودیت شواهد:** این‌ها تست‌های CI، unit و bundle validation هستند؛ تست زنده Cloudflare Runtime، اتصال واقعی به Engine یا E2E با Supabase محسوب نمی‌شوند.
 
@@ -130,7 +130,7 @@ Worker تنها gateway سفارشات است و endpoint داخلی Engine آن
 | PR #1 | Open / Draft؛ base شاخه اصلی توسعه پیش‌تولید |
 | PR #2 | Open / Draft؛ stacked روی شاخه PR #1 |
 | ترتیب ادغام در آینده | ابتدا PR #1، سپس PR #2 |
-| آخرین head شناخته‌شده PR #2 | `e2fef1b38c4de3f5aaa68153d043035f607bfb74` |
+| آخرین head شناخته‌شده PR #2 | `bf079bdf7581fbd9f1fea22ceacc8057e7ea635c` |
 | Merge | انجام نشده |
 | Cloudflare Deploy | انجام نشده |
 
@@ -260,10 +260,10 @@ Worker تنها gateway سفارشات است و endpoint داخلی Engine آن
 این بخش در بازبینی 2026-12-07 اضافه شده تا نقطه شروع ادامه کار روشن باشد:
 
 - **Baseline توسعه:** پیاده‌سازی Worker و سخت‌سازی اولیه در Stage 1 تا Stage 7.
-- **آخرین شواهد ثبت‌شده:** commit `e2fef1b38c4de3f5aaa68153d043035f607bfb74`، تعداد 32 تست موفق، TypeScript موفق، npm audit بدون vulnerability، Wrangler dry-run و DO migration validation موفق.
+- **آخرین شواهد ثبت‌شده:** commit `bf079bdf7581fbd9f1fea22ceacc8057e7ea635c`، تعداد 32 تست موفق، TypeScript موفق، npm audit بدون vulnerability، Wrangler dry-run و DO migration validation موفق.
 - **وضعیت انتشار:** PR #1 و PR #2 در آخرین snapshot باز و Draft؛ PR #2 روی PR #1 ساخته شده؛ main بدون این تغییرات؛ هیچ Merge یا Deploy انجام نشده است.
 - **مهم‌ترین ریسک حل‌نشده:** امنیت شبکه‌ای ingress موتور هنوز اثبات نشده و `X-Worker-Token` به‌تنهایی network isolation نیست.
-- **اقدام بعدی مجاز:** فقط Stage 8 read-only ingress investigation؛ ابتدا بررسی کد/پیکربندی فعلی و ارائه یافته‌ها، سپس پیشنهاد تغییر. تغییر واقعی نیازمند تأیید جداگانه است.
+- **اقدام بعدی مجاز:** ادامه Stage 8 با بررسی read-only مسیر ingress در Runflare؛ میزبان مشخص شده اما public/private بودن origin و policy شبکه هنوز اثبات نشده است. هر تغییر واقعی نیازمند تأیید جداگانه است.
 
 ### ترتیب وابستگی Stage 9 و Stage 10
 
@@ -289,6 +289,12 @@ Repository: `heydarlouam/trustmoney_engine_v3`, branch `main`.
 - `src/trustmoney_engine/main.py` constructs the FastAPI app with `TM_ENGINE_WORKER_TOKEN`-backed settings. No Engine deployment manifest/container/reverse-proxy configuration was found at the inspected common root paths (`Dockerfile`, `docker-compose.yml`, `fly.toml`, `render.yaml`, `railway.toml`, `Procfile`).
 - The Worker token is an application shared secret. It does not prove that the Engine origin is private or that only Cloudflare can reach it.
 
+### Owner-provided hosting context (2026-12-07)
+
+- Intended host: Runflare.
+- Engine runs in Docker and uses internal port `8080` (owner-provided clarification; this audit has not inspected the live service configuration).
+- The previously observed `docmon` service panel referred to the older Engine and its port 8000; it is not the V3 Engine port and must not be used as its configuration baseline.
+
 ### What cannot be verified from the repository
 
 - Actual Engine hosting provider, public/private origin status, listener binding, firewall/security-group rules, reverse proxy, Cloudflare Tunnel, Cloudflare Access application/policy, mTLS, and origin bypass protection.
@@ -310,7 +316,7 @@ Repository: `heydarlouam/trustmoney_engine_v3`, branch `main`.
 
 ### Required evidence to continue
 
-The owner/operator must identify the Engine hosting provider and provide a non-secret description or redacted screenshots/config export of the current ingress topology and access policy. Never paste service-token values, Worker tokens, private keys, or other secrets into chat or GitHub.
+The Engine hosting provider has now been identified by the owner as **Runflare**, with the Engine intended to run in Docker on port `8080`. The actual deployed ingress topology is still not verified: we still need the effective exposed URL/port, whether the origin is public or private, firewall/IP restrictions, and any Cloudflare Access/Tunnel policy. A non-secret description or redacted configuration evidence is sufficient. Never paste service-token values, Worker tokens, private keys, or other secrets into chat or GitHub.
 
 ### Related Engine release dependencies observed
 
@@ -323,7 +329,8 @@ The owner/operator must identify the Engine hosting provider and provide a non-s
 - [x] Read-only inspection of Engine route, configuration, and current mainline behavior.
 - [x] Confirmed application-level Worker token validation exists.
 - [x] Confirmed repository code does not prove Access/mTLS/private-origin enforcement.
-- [ ] Obtain hosting/ingress topology evidence.
+- [x] Identify the intended Engine host as Runflare and the Engine container port as 8080 (owner-provided; runtime settings not independently verified).
+- [ ] Obtain the actual Runflare ingress/network policy evidence.
 - [ ] Agree and enforce the ingress security policy at the actual hosting edge.
 - [ ] Add Worker Access header forwarding only after enforcement is proven.
 - [ ] Run negative and positive ingress identity tests.
@@ -345,4 +352,12 @@ A read-only review of `src/worker.ts` found that `APP_ENV` was optional. When om
 - Added a regression test covering both missing and unknown values.
 - No order-intent payload, Engine API, Supabase schema, rate-limit policy, Cloudflare account configuration, production secret, merge, or deployment behavior was otherwise changed.
 
-**Verification status:** code and documentation updated; GitHub Actions verification for this corrective commit is pending. Stage 6 must not be described as verified until the new commit's typecheck, unit tests, and Wrangler dry-run all pass.
+**Verification — commit `bf079bdf7581fbd9f1fea22ceacc8057e7ea635c`:**
+- Push CI [47730000974](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47730000974): passed.
+- Pull-request CI [47730006733](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47730006733): passed.
+- `npm ci`: 87 packages installed; 88 audited; 0 vulnerabilities.
+- TypeScript typecheck: passed.
+- Unit tests: **33 passed, 0 failed**.
+- Wrangler 4.171.0 dry-run and Durable Object migration validation: passed.
+
+The corrective code is CI-verified on the PR branch. Live Cloudflare Runtime, Engine E2E, merge, and deployment remain unverified/not performed.

@@ -85,17 +85,17 @@ sequenceDiagram
 
 ## وضعیت تست آخرین نسخه ثبت‌شده
 
-Commit شاخه توسعه: e2fef1b38c4de3f5aaa68153d043035f607bfb74
+Commit شاخه توسعه: bf079bdf7581fbd9f1fea22ceacc8057e7ea635c
 
 - npm ci: 87 packages installed; 88 audited; 0 vulnerabilities.
 - TypeScript typecheck: passed.
-- Unit tests: **32 passed, 0 failed**.
+- Unit tests: **33 passed, 0 failed**.
 - Wrangler 4.171.0 dry-run: passed.
 - Durable Object migration validation: passed.
 
 CI:
-- [Push run 47723374275](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47723374275)
-- [PR run 47723384159](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47723384159)
+- [Push run 47730000974](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47723374275)
+- [PR run 47730006733](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47723384159)
 
 این شواهد CI و تست واحد هستند؛ تست Cloudflare Runtime واقعی، اتصال زنده Engine یا E2E نیستند.
 
