@@ -216,3 +216,24 @@ This stage does not claim live Engine end-to-end execution. Engine V3 has not ye
 - Unit tests: 30 passed, 0 failed.
 - Wrangler dry-run and Durable Object migration validation passed.
 - These are CI/runtime-bundle checks, not a live Cloudflare deployment or a live Engine connectivity test.
+
+
+## 14. Stage 7 — Request correlation and safe structured logging
+
+### Implemented
+
+- Added a gateway-generated UUID correlation ID for every request handled by the Worker. Client-provided `x-correlation-id` values are intentionally ignored to prevent caller-controlled identifiers from being treated as trusted trace IDs.
+- Returned the generated ID in the response's `x-correlation-id` header and exposed that response header for browser clients.
+- Forwarded the same ID to Engine using the `x-correlation-id` request header. This is additive transport metadata; it does not change the OrderIntent JSON contract or the Engine endpoint.
+- Added one structured JSON completion event per Worker request: `order_worker.request.completed`.
+- The event contains only correlation ID, HTTP method, fixed request path, response status, elapsed milliseconds, and a coarse outcome classification.
+- HTTP 5xx completion events use `console.error`; other outcomes use `console.log`.
+- Added a generic HTTP 500 fallback for unexpected uncaught handler errors. Raw exception objects and messages are never logged or returned.
+- No JWT, Authorization header, Worker secret, request body, user/account/order identifiers, trading symbol, or Engine response body is included in application logs.
+- Added a deterministic test proving the generated ID is not caller-controlled, is forwarded to Engine, is returned to the caller, and that representative credentials and trading payload values do not appear in the emitted log event.
+
+### Verification boundary
+
+- Unit coverage validates the Worker logging contract and redaction behavior; it does not prove Cloudflare account-level log retention, Logpush delivery, alert routing, or external observability integrations.
+- Logpush, centralized retention, dashboards, and alert thresholds remain operational configuration tasks and are not claimed complete.
+- No Cloudflare account settings, production secrets, Engine code/ingress, Supabase resources, merge, or deployment were changed.
