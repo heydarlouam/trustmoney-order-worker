@@ -7,7 +7,7 @@
 [![Status](https://img.shields.io/badge/status-pre--production-yellow)]()
 
 > **وضعیت فعلی: Pre-production — هنوز Production-ready نیست.**  
-> Stageهای 1 تا 7 در شاخه توسعه پیاده‌سازی و CI آن‌ها موفق شده است؛ اتصال زنده، امنیت نهایی ingress، تست E2E، Merge و Deploy هنوز انجام نشده‌اند.
+> Stageهای 1 تا 7 و سخت‌سازی‌های کد Worker در Stage 8 پیاده‌سازی و CI آن‌ها موفق شده است. محدودسازی واقعی ingress سمت Runflare، اتصال زنده، تست E2E، Merge و Deploy هنوز انجام نشده‌اند.
 
 ## مرجع اصلی وضعیت و برنامه پروژه
 
@@ -20,7 +20,8 @@
 | مرحله | وضعیت |
 |---|---|
 | Stage 1–7 — پیاده‌سازی و سخت‌سازی اولیه | [x] تکمیل و CI تأیید شده |
-| Stage 8 — امنیت ingress بین Worker و Engine | [ ] بررسی read-only انجام شد؛ اثبات سیاست ingress و تست‌ها باز است |
+| Stage 8 — سخت‌سازی کد Worker (redirect، bounded responses، JWKS refresh) | [x] تکمیل و CI تأیید شده |
+| Stage 8 — امنیت شبکه‌ای ingress بین Worker و Engine | [ ] بررسی و اثبات سیاست Runflare/Access باز است |
 | Stage 9 — اتصال و E2E در Staging | [ ] باز |
 | Stage 10 — Replay-stable idempotency در Engine | [ ] باز؛ وابسته به Engine PR #27 |
 | Stage 11 — تست Durable Object در Runtime واقعی | [ ] باز |
@@ -28,7 +29,9 @@
 | Stage 13 — تنظیمات و Secret Management | [ ] باز |
 | Stage 14 — Final Review، Merge و Deploy | [ ] باز؛ نیازمند تأیید صریح |
 
-**یادآوری:** تکمیل Stageهای 1–7 به معنی Production-ready بودن نیست. Merge و Deploy انجام نشده‌اند.
+**یادآوری:** سخت‌سازی کد Worker به معنی Production-ready بودن نیست. ingress شبکه‌ای، E2E، idempotency سمت Engine، Runtime واقعی و کنترل‌های عملیاتی هنوز gate دارند. Merge و Deploy انجام نشده‌اند.
+
+سخت‌سازی CI به‌صورت cross-cutting تکمیل شده است: اجرای اجباری `npm audit --audit-level=high`، لغو runهای superseded در هر PR/branch و timeout ده‌دقیقه‌ای برای Job کیفیت.
 
 
 گزارش فنی جزئیات سخت‌سازی نیز در [PREPRODUCTION_HARDENING.md](docs/PREPRODUCTION_HARDENING.md) قرار دارد.
@@ -85,20 +88,20 @@ sequenceDiagram
 
 ## وضعیت تست آخرین نسخه ثبت‌شده
 
-آخرین commit کد Worker: f05f8376b96ec045ca4d6ed64c1b6ce48633bcb4
+آخرین commit کد و CI hardening: `ac5fb5c1b768398f695068675e82d9ad1d5b7a02`. آخرین commit مستندات: `207e0d371c2745cdf6acc335af55008fa5bfac9b`.
 
-- npm ci: 87 packages installed; 88 audited; 0 vulnerabilities.
+- `npm ci`: passed.
+- `npm audit --audit-level=high`: passed.
 - TypeScript typecheck: passed.
-- Unit tests: **34 passed, 0 failed**.
-- Wrangler 4.171.0 dry-run: passed.
+- Unit tests: passed.
+- Wrangler dry-run bundle: passed.
 - Durable Object migration validation: passed.
 
-CI:
-- [Push run 47730316439](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47723374275)
-- [PR run 47730320620](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47723384159)
+CI روی commit نهایی مستندات:
+- [Push run 47731890029](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47731890029)
+- [Pull Request run 47731896201](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47731896201)
 
 این شواهد CI و تست واحد هستند؛ تست Cloudflare Runtime واقعی، اتصال زنده Engine یا E2E نیستند.
-
 ## GitHub و انتشار
 
 - [PR #1](https://github.com/heydarlouam/trustmoney-order-worker/pull/1) — Open / Draft.
