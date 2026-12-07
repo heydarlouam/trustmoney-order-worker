@@ -1,8 +1,8 @@
 # TrustMoney Order Worker — Project Status & Roadmap
 
 > سند مرجع وضعیت پروژه، تاریخچه تصمیم‌ها، کارهای تکمیل‌شده و مسیر تا آماده‌سازی/انتشار.  
-> آخرین بازبینی مستندات: 2026-12-07  
-> وضعیت کلی: **Pre-production hardening — not production-ready**
+> آخرین بازبینی مستندات: 2026-12-07 (به‌روزرسانی وضعیت زیرساخت)  
+> وضعیت کلی: **Pre-production hardening — blocked on Engine hosting and external runtime gates**
 
 ## 1. هدف و نقطه شروع پروژه
 
@@ -434,3 +434,30 @@ Verification on `ac5fb5c1b768398f695068675e82d9ad1d5b7a02`:
 - Dependency audit, TypeScript, unit tests, and Wrangler/DO validation passed.
 
 Scope: CI workflow only. No Worker runtime, Cloudflare account, Engine, Supabase, merge, or deployment changes.
+
+
+## 12. وضعیت جدید تکمیل پروژه — تأیید مالک درباره سرور Engine (2026-12-07)
+
+مالک پروژه تأیید کرد که هنوز برای Engine V3 سرور تهیه نشده است، چون کد Engine در حال تکمیل است. بنابراین هر اشاره قبلی به Runflare به‌عنوان مقصد فعال یا مستقرشده باید صرفاً «میزبان احتمالی آینده» تلقی شود؛ هیچ Engine endpoint زنده‌ای برای اتصال Order Worker در اختیار نیست.
+
+### تصمیم اجرایی
+
+- Stage 8 (network ingress): **BLOCKED** تا زمان تهیه و پیکربندی سرور واقعی Engine. هیچ Access header یا تنظیم ingress حدسی به Worker اضافه نمی‌شود.
+- Stage 9 (Staging E2E): **BLOCKED** تا زمان آماده‌شدن Engine و محیط Staging. هیچ سفارش آزمایشی به سرویس ناموجود ارسال نمی‌شود.
+- Stage 10 (replay-stable idempotency): **ENGINE DEPENDENCY**؛ نیازمند تکمیل و اثبات تغییر Engine و سپس تست same-request replay.
+- Stage 11 (live Durable Object runtime): **EXTERNAL RUNTIME GATE**؛ کد و migration در CI بررسی شده‌اند، اما تست واقعی Cloudflare هنوز انجام نشده است.
+- Stage 12 (Logpush/monitoring): **CLOUDFLARE ACCOUNT GATE**؛ طراحی/کد Worker به‌تنهایی فعال‌بودن Logpush، retention، مقصد مرکزی یا alert را اثبات نمی‌کند.
+- Stage 13 (secrets/configuration): **ENVIRONMENT GATE**؛ مقادیر واقعی باید بعد از مشخص‌شدن staging/production و از secret manager تنظیم شوند؛ هیچ secret در Git یا Chat قرار نمی‌گیرد.
+- Stage 14 (final review/merge/deploy): باز می‌ماند و هر Merge/Deploy همچنان به اجازه صریح مالک نیاز دارد.
+
+### کارهای مستقل از Engine که در این مخزن قابل تأییدند
+
+- Stage 1–7 و سخت‌سازی Worker در Stage 8 پیاده‌سازی شده‌اند.
+- تست‌های موجود در `tests/worker.test.ts`: **37 test cases**.
+- CI مربوط به PR روی head دقیق `4508b15dede77b1b304652dbe15aea47b9283c7f` با موفقیت تمام شده است: [47732586013](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47732586013).
+- Push run همان SHA، [47732580530](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47732580530)، در آخرین بررسی هنوز `pending` و بدون job تخصیص‌یافته بود؛ این را موفق یا ناموفق اعلام نمی‌کنیم.
+- PR #1 و PR #2 همچنان Open/Draft هستند؛ `main` بدون تغییر است؛ هیچ Merge یا Deploy انجام نشده است.
+
+### نقطه ادامه
+
+تا زمانی که Engine server آماده نشده، کار مخزن Order Worker به بازبینی کد/قرارداد، رفع ایرادهای مستقل، تکمیل runbookها و آماده‌سازی تست‌های قابل اجرای Staging محدود می‌شود. موارد وابسته به سرویس واقعی به‌عنوان Blocked باقی می‌مانند و نباید برای بستن ظاهری Roadmap تیک بخورند.
