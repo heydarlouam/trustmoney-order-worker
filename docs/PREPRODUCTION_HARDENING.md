@@ -183,3 +183,36 @@ This stage does not claim live Engine end-to-end execution. Engine V3 has not ye
 - Verification passed on final commit `cea1e59347e157f6dc83e0109b3196ca52024fef`: `npm ci` installed 87 packages and audited 88 with 0 vulnerabilities; TypeScript passed; all 23 unit tests passed; Wrangler 4.171.0 dry-run and Durable Object migration validation passed.
 - GitHub Actions push run [47715715027](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47715715027) and PR run [47715720002](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47715720002) both completed successfully on the final implementation commit.
 - No application source, Engine contract, Supabase schema, Cloudflare production configuration, or deployment behavior was changed in this stage.
+
+
+## 13. Stage 6 — Runtime configuration validation and Engine transport security review
+
+### Implemented
+
+- Added fail-closed runtime configuration validation before JWT authentication and order processing.
+- Invalid/missing service URLs, malformed exact CORS origins, missing/placeholder Engine worker credentials, and unknown `APP_ENV` values return HTTP 503 with the English error identifier `worker_configuration_invalid`; response bodies do not disclose configuration values or secrets.
+- `ENGINE_BASE_URL` must use HTTPS. HTTP is accepted only for loopback Engine URLs in non-production development.
+- `SUPABASE_URL` must use HTTPS in all environments.
+- Service URLs reject embedded credentials, query strings, fragments, and unexpected paths. Production rejects example-domain placeholders and the sample Supabase project reference.
+- `ALLOWED_ORIGIN` accepts exact serialized HTTP(S) origins only; wildcard values, credentials, paths, and production example-domain placeholders are rejected.
+- Engine endpoint construction now uses URL resolution for the fixed `/internal/v1/order-intents` path rather than string concatenation.
+- Updated README setup guidance to use `npm ci` and documented the runtime validation behavior and remaining network-security gate.
+
+### Security review finding — network-level Engine protection remains open
+
+- The Worker currently sends `X-Worker-Token` to Engine over HTTPS. This is application-level shared-secret authentication.
+- The Worker does not currently send Cloudflare Access service-token headers, and no mTLS client identity is configured in this repository.
+- Repository inspection cannot establish whether the deployed Engine origin independently enforces Cloudflare Access, mTLS, a private tunnel policy, or equivalent network restrictions. This must be verified against the actual Cloudflare Access application and Engine ingress configuration before production.
+- Do not treat the presence of `X-Worker-Token` or an `internal` hostname as proof that the Engine endpoint is network-private.
+- Enabling Cloudflare Access service-token forwarding requires confirming the Engine ingress is protected by the matching Access application and agreeing the required headers/secrets. It was intentionally not guessed or enabled in this Worker-only stage.
+- No Engine repository, Engine ingress, Cloudflare account setting, production secret, or deployment was changed.
+
+### Verification
+
+- Final implementation commit: `d49ab68aea478e023c40ec20dad9900e1e7377f5`.
+- GitHub Actions push run [47722333519](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47722333519) and pull-request run [47722338831](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47722338831) completed successfully.
+- `npm ci`: 87 packages installed; 88 audited; 0 vulnerabilities.
+- TypeScript typecheck passed.
+- Unit tests: 30 passed, 0 failed.
+- Wrangler dry-run and Durable Object migration validation passed.
+- These are CI/runtime-bundle checks, not a live Cloudflare deployment or a live Engine connectivity test.
