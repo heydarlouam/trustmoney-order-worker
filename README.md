@@ -7,13 +7,13 @@
 [![Status](https://img.shields.io/badge/status-pre--production-yellow)]()
 
 > **وضعیت فعلی: Pre-production — هنوز Production-ready نیست.**  
-> Stageهای 1 تا 7 و سخت‌سازی کد Worker در Stage 8 پیاده‌سازی شده‌اند و CI آخرین `main` موفق است. قرارداد API با Engine V3 از روی کد هر دو مخزن تطبیق داده شده؛ تست زنده و E2E هنوز انجام نشده‌اند. PRهای #1 و #2 و PR مستندسازی #3 در `main` ادغام شده‌اند.
+> Stageهای 1 تا 7 و سخت‌سازی کد Worker در Stage 8 پیاده‌سازی شده‌اند و CI آخرین `main` موفق است. قرارداد API با Engine V3 از روی کد هر دو مخزن تطبیق داده شده؛ تست زنده و E2E هنوز انجام نشده‌اند. PRهای کد #1 و #2 و PR مستندسازی #3 در `main` ادغام شده‌اند؛ همگام‌سازی نهایی وضعیت در PR #4 انجام می‌شود.
 
 ## مرجع اصلی وضعیت و برنامه پروژه
 
 برای حفظ تاریخچه، تصمیم‌های معماری، کارهای انجام‌شده، شواهد تست، موارد باز و نقشه راه، سند زیر مرجع وضعیت پروژه است و باید در پایان هر Stage به‌روزرسانی شود:
 
-**[تاریخچه، وضعیت فعلی و نقشه راه تا Production](docs/PROJECT_STATUS_AND_ROADMAP.md)**
+**[وضعیت فعلی و نقشه راه تا Production](docs/PROJECT_STATUS_AND_ROADMAP.md)**
 
 ### داشبورد مراحل
 
@@ -29,7 +29,7 @@
 | Stage 13 — تنظیمات و Secret Management | [ ] باز |
 | Stage 14 — Final Review و Deploy کنترل‌شده | [ ] باز؛ Merge کد انجام شده، انتشار نیازمند تأیید صریح است |
 
-**یادآوری:** سخت‌سازی کد Worker به معنی Production-ready بودن نیست. ingress شبکه‌ای، E2E، idempotency سمت Engine، Runtime واقعی و کنترل‌های عملیاتی هنوز gate دارند. PRهای #1 و #2 در `main` ادغام شده‌اند؛ Deploy انجام نشده است.
+**یادآوری:** سخت‌سازی کد Worker به معنی Production-ready بودن نیست. ingress شبکه‌ای، E2E، idempotency سمت Engine، Runtime واقعی و کنترل‌های عملیاتی هنوز gate دارند. PRهای #1 و #2 در `main` ادغام شده‌اند؛ PR #4 برای همگام‌سازی مستندات است. Deploy انجام نشده است.
 
 سخت‌سازی CI به‌صورت cross-cutting تکمیل شده است: اجرای اجباری `npm audit --audit-level=high`، لغو runهای superseded در هر PR/branch و timeout ده‌دقیقه‌ای برای Job کیفیت.
 
@@ -105,7 +105,7 @@ CI روی commit نهایی مستندات:
 
 - [PR #1](https://github.com/heydarlouam/trustmoney-order-worker/pull/1) — merged.
 - [PR #2](https://github.com/heydarlouam/trustmoney-order-worker/pull/2) — merged.
-- PRهای #1 و #2 (کد) و #3 (همگام‌سازی مستندات) در `main` هستند؛ آخرین SHA: `a6bbec493c3deba49602c5e6a7f24b2570684be4`.
+- PRهای #1 و #2 (کد) و #3 (همگام‌سازی مستندات) در `main` هستند؛ PR #4 برای اصلاح مستندات باز است.
 - شاخه‌های قدیمی `preproduction-hardening` و `operational-security-hardening` حذف شده‌اند؛ شاخه `docs/post-merge-status-sync` هنوز کنار `main` وجود دارد.
 - Main CI run `47734614060`: success.
 - Deploy انجام نشده است.
@@ -151,7 +151,7 @@ Worker تنظیمات را fail-closed اعتبارسنجی می‌کند. در 
 - همان request_id قبلی استفاده شود.
 - payload باید دقیقاً یکسان باشد.
 - Worker retry خودکار انجام نمی‌دهد.
-- تضمین replay-stable کامل هنوز وابسته به تکمیل و ادغام Engine PR #26 است؛ PR #27 بسته و superseded شده است. جزئیات در سند وضعیت و Stage 10 آمده است.
+- تضمین replay-stable کامل هنوز وابسته به تکمیل زنجیره Engine PRهای #24، #25 و #26 است. PR #26 روی دو PR قبلی stack شده؛ PR #27 بسته و ادغام‌نشده است. جزئیات در سند وضعیت آمده است.
 
 ## مجوز تغییر و انتشار
 
