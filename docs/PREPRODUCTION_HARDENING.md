@@ -1,16 +1,18 @@
 # Order Worker — Pre-production Hardening Report
 
+> **Current status override (2026-12-07):** This report contains historical stage-by-stage notes. PR #1 and PR #2 have since been merged, and PR #3 synchronized the post-merge documentation. Current Worker main is `a6bbec493c3deba49602c5e6a7f24b2570684be4`; its CI run [47734614060](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47734614060) passed. PR #4 carries the current documentation refresh. No Cloudflare Worker deployment has been performed. Engine replay-stable work is in Draft PR #26, stacked on Draft PR #25 and #24; PR #27 is closed and unmerged. Engine V3 hosting is not provisioned, so live E2E and Runtime checks remain blocked.
+
 **Repository:** `heydarlouam/trustmoney-order-worker`  
-**Branch:** `operational-security-hardening` (stacked on `preproduction-hardening`)  
+**Historical implementation branch:** `operational-security-hardening` (stacked on `preproduction-hardening`). PR #1 and PR #2 were subsequently merged; PR #3 synchronized post-merge documentation.  
 **Pull requests:** [#1 — Pre-production hardening](https://github.com/heydarlouam/trustmoney-order-worker/pull/1); [#2 — Operational and security hardening](https://github.com/heydarlouam/trustmoney-order-worker/pull/2)  
 **Scope:** Order gateway hardening, Engine contract alignment, ambiguous-outcome handling, JWKS availability, and strict per-user rate limiting  
-**Deployment status:** Not deployed; PR #2 remains Draft and unmerged.
+**Deployment status:** Not deployed; no Cloudflare Worker deployment has been performed.
 
 ## 1. Scope and architecture
 
 This Worker is only the order-intent gateway between Flutter and TrustMoney Engine. It is not a deposit/withdrawal gateway and does not own trading calculations or trading persistence. It authenticates requests, derives user identity from the verified JWT subject, performs bounded shape validation, rate-limits authenticated users, and forwards order intents to Engine. Engine owns account/order authorization and trading decisions.
 
-No Supabase schema/table changes were made. No production secrets were added to Git. No merge or Cloudflare deployment was performed.
+At the time this historical implementation report was first written, no merge or Cloudflare deployment had been performed. PR #1 and PR #2 were subsequently merged. No Supabase schema/table changes were made and no production secrets were added to Git.
 
 ## 2. Implemented controls
 
@@ -99,8 +101,8 @@ The only Worker secret required for this gateway must be set directly in Cloudfl
 - No Supabase service-role credential is present in Worker code, local secret templates, or deployment configuration.
 - Engine remains the sole trading and financial calculation authority.
 - No new Supabase tables or migrations are required.
-- No Cloudflare deployment, production configuration change, PR merge, or change to `main` was performed.
-- Keep PR #1 as Draft until the remaining Production gates are resolved and reviewed.
+- Historical note: at the time this Stage 1 report was written, no Cloudflare deployment, production configuration change, PR merge, or change to `main` had been performed. PR #1 and PR #2 were later merged.
+- The current open PR and deployment status is recorded in the Current status override at the top of this report.
 
 ## 7. Stage 1 — Worker/Engine responsibility boundary
 
@@ -309,4 +311,4 @@ This stage changes CI only. It does not change Worker runtime behavior, Cloudfla
 
 ## Final branch and main verification — 2026-12-07
 
-The implementation branch was merged into `main` through PR #1 and PR #2. The resulting `main` commit is `cd4da97ae81327064be89642800cdca2e94b51b6`. Main push CI run [47733303298](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47733303298) completed successfully. The merged development branches were subsequently deleted; the repository branch listing showed only `main`. The test source contains 37 test cases. This verifies CI, unit tests, dependency audit, Wrangler bundle, and Durable Object migration validation; it does not prove live Cloudflare Runtime, Engine connectivity, or E2E. No deployment was performed. Engine hosting is not yet provisioned, so live ingress and E2E remain blocked.
+The implementation was merged through PR #1 and PR #2. PR #3 then synchronized the post-merge documentation. Current `main` is `a6bbec493c3deba49602c5e6a7f24b2570684be4`; Main push CI run [47734614060](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47734614060) completed successfully on that exact SHA. Its install, dependency audit, TypeScript, unit-test, and Wrangler dry-run / Durable Object migration steps all succeeded. The test source contains 37 test cases. The remaining `docs/post-merge-status-sync` branch is not part of `main`. This verifies CI and bundle validation only; it does not prove live Cloudflare Runtime or E2E. No deployment was performed. Engine hosting is not yet provisioned, so live ingress and E2E remain blocked. Replay-stable order-intent handling is tracked in Engine PR #26; PR #27 is superseded and closed.

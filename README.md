@@ -7,13 +7,13 @@
 [![Status](https://img.shields.io/badge/status-pre--production-yellow)]()
 
 > **وضعیت فعلی: Pre-production — هنوز Production-ready نیست.**  
-> Stageهای 1 تا 7 و سخت‌سازی‌های کد Worker در Stage 8 پیاده‌سازی شده و CI روی `main` موفق است. محدودسازی واقعی ingress سمت Engine، اتصال زنده، تست E2E و Deploy هنوز انجام نشده‌اند. PRهای سخت‌سازی #1 و #2 در `main` ادغام شده‌اند.
+> Stageهای 1 تا 7 و سخت‌سازی کد Worker در Stage 8 پیاده‌سازی شده‌اند و CI آخرین `main` موفق است. قرارداد API با Engine V3 از روی کد هر دو مخزن تطبیق داده شده؛ تست زنده و E2E هنوز انجام نشده‌اند. PRهای کد #1 و #2 و PR مستندسازی #3 در `main` ادغام شده‌اند؛ همگام‌سازی نهایی وضعیت در PR #4 انجام می‌شود.
 
 ## مرجع اصلی وضعیت و برنامه پروژه
 
 برای حفظ تاریخچه، تصمیم‌های معماری، کارهای انجام‌شده، شواهد تست، موارد باز و نقشه راه، سند زیر مرجع وضعیت پروژه است و باید در پایان هر Stage به‌روزرسانی شود:
 
-**[تاریخچه، وضعیت فعلی و نقشه راه تا Production](docs/PROJECT_STATUS_AND_ROADMAP.md)**
+**[وضعیت فعلی و نقشه راه تا Production](docs/PROJECT_STATUS_AND_ROADMAP.md)**
 
 ### داشبورد مراحل
 
@@ -21,15 +21,15 @@
 |---|---|
 | Stage 1–7 — پیاده‌سازی و سخت‌سازی اولیه | [x] تکمیل و CI تأیید شده |
 | Stage 8 — سخت‌سازی کد Worker (redirect، bounded responses، JWKS refresh) | [x] تکمیل و CI تأیید شده |
-| Stage 8 — امنیت شبکه‌ای ingress بین Worker و Engine | [ ] بررسی و اثبات سیاست Runflare/Access باز است |
+| Stage 8 — امنیت شبکه‌ای ingress بین Worker و Engine | [ ] به درخواست کاربر تا مرحله بعدی به تعویق افتاده؛ پیش از Production بازبینی می‌شود |
 | Stage 9 — اتصال و E2E در Staging | [ ] باز |
-| Stage 10 — Replay-stable idempotency در Engine | [ ] باز؛ وابسته به Engine PR #27 |
+| Stage 10 — Replay-stable idempotency در Engine | [ ] باز؛ Engine PR #26 (Draft)؛ PR #27 superseded و ادغام‌نشده |
 | Stage 11 — تست Durable Object در Runtime واقعی | [ ] باز |
 | Stage 12 — Logpush و Monitoring | [ ] باز |
 | Stage 13 — تنظیمات و Secret Management | [ ] باز |
 | Stage 14 — Final Review و Deploy کنترل‌شده | [ ] باز؛ Merge کد انجام شده، انتشار نیازمند تأیید صریح است |
 
-**یادآوری:** سخت‌سازی کد Worker به معنی Production-ready بودن نیست. ingress شبکه‌ای، E2E، idempotency سمت Engine، Runtime واقعی و کنترل‌های عملیاتی هنوز gate دارند. PRهای #1 و #2 در `main` ادغام شده‌اند؛ Deploy انجام نشده است.
+**یادآوری:** سخت‌سازی کد Worker به معنی Production-ready بودن نیست. ingress شبکه‌ای، E2E، idempotency سمت Engine، Runtime واقعی و کنترل‌های عملیاتی هنوز gate دارند. PRهای #1 و #2 در `main` ادغام شده‌اند؛ PR #4 برای همگام‌سازی مستندات است. Deploy انجام نشده است.
 
 سخت‌سازی CI به‌صورت cross-cutting تکمیل شده است: اجرای اجباری `npm audit --audit-level=high`، لغو runهای superseded در هر PR/branch و timeout ده‌دقیقه‌ای برای Job کیفیت.
 
@@ -88,7 +88,7 @@ sequenceDiagram
 
 ## وضعیت تست آخرین نسخه ثبت‌شده
 
-آخرین commit شاخه `main`: `cd4da97ae81327064be89642800cdca2e94b51b6`.
+آخرین commit شاخه `main`: `a6bbec493c3deba49602c5e6a7f24b2570684be4`.
 
 - `npm ci`: passed.
 - `npm audit --audit-level=high`: passed.
@@ -98,16 +98,16 @@ sequenceDiagram
 - Durable Object migration validation: passed.
 
 CI روی commit نهایی مستندات:
-- [Main push CI run 47733303298](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47733303298) — success on exact `main` SHA.
+- [Main push CI run 47734614060](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47734614060) — success on exact `main` SHA؛ تمام مراحل install، audit، typecheck، unit tests و Wrangler dry-run موفق.
 
 این شواهد CI و تست واحد هستند؛ تست Cloudflare Runtime واقعی، اتصال زنده Engine یا E2E نیستند.
 ## GitHub و انتشار
 
 - [PR #1](https://github.com/heydarlouam/trustmoney-order-worker/pull/1) — merged.
 - [PR #2](https://github.com/heydarlouam/trustmoney-order-worker/pull/2) — merged.
-- هر دو مجموعه تغییرات در `main` هستند؛ آخرین SHA: `cd4da97ae81327064be89642800cdca2e94b51b6`.
-- شاخه‌های توسعه ادغام‌شده حذف شده‌اند؛ در آخرین بررسی فقط `main` باقی مانده است.
-- Main CI run `47733303298`: success.
+- PRهای #1 و #2 (کد) و #3 (همگام‌سازی مستندات) در `main` هستند؛ PR #4 برای اصلاح مستندات باز است.
+- شاخه‌های قدیمی `preproduction-hardening` و `operational-security-hardening` حذف شده‌اند؛ شاخه `docs/post-merge-status-sync` هنوز کنار `main` وجود دارد.
+- Main CI run `47734614060`: success.
 - Deploy انجام نشده است.
 
 وضعیت بالا snapshot آخرین بازبینی مستندات است؛ پیش از هر اقدام باید SHA و وضعیت PRها دوباره بررسی شود.
@@ -151,7 +151,7 @@ Worker تنظیمات را fail-closed اعتبارسنجی می‌کند. در 
 - همان request_id قبلی استفاده شود.
 - payload باید دقیقاً یکسان باشد.
 - Worker retry خودکار انجام نمی‌دهد.
-- تضمین replay-stable کامل هنوز وابسته به اصلاح ترتیب receipt/precheck در Engine است؛ جزئیات در سند وضعیت و Stage 10 آمده است.
+- تضمین replay-stable کامل هنوز وابسته به تکمیل زنجیره Engine PRهای #24، #25 و #26 است. PR #26 روی دو PR قبلی stack شده؛ PR #27 بسته و ادغام‌نشده است. جزئیات در سند وضعیت آمده است.
 
 ## مجوز تغییر و انتشار
 
@@ -161,4 +161,4 @@ Worker تنظیمات را fail-closed اعتبارسنجی می‌کند. در 
 آخرین اصلاح امنیتی کد در commit `aeb189ec549801eca08567d0f35d3eca1cee09c1`:
 - جلوگیری از دنبال‌کردن HTTP Redirect در درخواست حاوی `X-Worker-Token`.
 - پاسخ 3xx موتور بدون افشای `Location` به خطای `engine_redirect_rejected_outcome_unknown` تبدیل می‌شود.
-- CI: 34 تست موفق، TypeScript موفق، Wrangler dry-run و DO migration موفق، 0 آسیب‌پذیری dependency.
+- CI شاخه main پس از ادغام: 37 تست، TypeScript، dependency audit، Wrangler dry-run و اعتبارسنجی DO migration همگی موفق.
