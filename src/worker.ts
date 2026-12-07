@@ -113,7 +113,8 @@ function isValidRuntimeConfig(env: Env): boolean {
   if (
     typeof env.ENGINE_WORKER_TOKEN !== "string" ||
     env.ENGINE_WORKER_TOKEN.trim() === "" ||
-    env.ENGINE_WORKER_TOKEN !== env.ENGINE_WORKER_TOKEN.trim()
+    env.ENGINE_WORKER_TOKEN !== env.ENGINE_WORKER_TOKEN.trim() ||
+    /replace-with|your[-_ ]/i.test(env.ENGINE_WORKER_TOKEN)
   ) {
     return false;
   }
@@ -134,7 +135,7 @@ function isValidRuntimeConfig(env: Env): boolean {
         production &&
         (parsed.hostname === "example.com" ||
           parsed.hostname.endsWith(".example.com") ||
-          parsed.hostname.includes("YOUR-PROJECT-REF"))
+          parsed.hostname.toLowerCase().includes("your-project-ref"))
       ) {
         return false;
       }
@@ -156,7 +157,7 @@ function isValidRuntimeConfig(env: Env): boolean {
       const parsed = new URL(origin);
       if (
         parsed.origin !== origin ||
-        (parsed.protocol !== "https:" && !( !production && parsed.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname))) ||
+        (parsed.protocol !== "https:" && !(!production && parsed.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname))) ||
         parsed.username !== "" ||
         parsed.password !== "" ||
         (production && (parsed.hostname === "example.com" || parsed.hostname.endsWith(".example.com")))
