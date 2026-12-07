@@ -504,3 +504,24 @@ test("rejects an empty Engine worker token before authentication", async () => {
   assert.equal(response.status, 503);
   assert.deepEqual(await response.json(), { error: "worker_configuration_invalid" });
 });
+
+
+test("rejects placeholder Supabase project references in production", async () => {
+  const token = await makeToken();
+  const invalidEnv = {
+    ...env,
+    APP_ENV: "production" as const,
+    SUPABASE_URL: "https://YOUR-PROJECT-REF.supabase.co",
+  };
+  const response = await worker.fetch(request(token), invalidEnv);
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "worker_configuration_invalid" });
+});
+
+test("rejects example placeholder values for the Engine worker secret", async () => {
+  const token = await makeToken();
+  const invalidEnv = { ...env, ENGINE_WORKER_TOKEN: "replace-with-the-engine-secret" };
+  const response = await worker.fetch(request(token), invalidEnv);
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "worker_configuration_invalid" });
+});
