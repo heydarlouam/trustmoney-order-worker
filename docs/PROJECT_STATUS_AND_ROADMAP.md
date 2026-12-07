@@ -1,0 +1,254 @@
+# TrustMoney Order Worker — Project Status & Roadmap
+
+> سند مرجع وضعیت پروژه، تاریخچه تصمیم‌ها، کارهای تکمیل‌شده و مسیر تا آماده‌سازی/انتشار.  
+> آخرین بازبینی مستندات: 2026-12-07  
+> وضعیت کلی: **Pre-production hardening — not production-ready**
+
+## 1. هدف و نقطه شروع پروژه
+
+Order Worker برای قرار گرفتن بین اپ Flutter و TrustMoney Engine ساخته شده است. هدف آن ایجاد یک ورودی کنترل‌شده برای چهار عملیات سفارش است؛ نه اجرای منطق معاملاتی و نه نگه‌داری اطلاعات مالی.
+
+مسیر موردنظر:
+
+```text
+Flutter
+  |
+  | Supabase JWT
+  v
+Cloudflare Order Worker
+  |-- verify JWT via Supabase public JWKS
+  |-- enforce CORS / body limits / rate limit
+  |-- validate and rebuild allowlisted OrderIntent
+  |-- derive user_id from signed JWT sub
+  |-- attach correlation ID
+  |
+  | X-Worker-Token (application-level authentication)
+  v
+TrustMoney Engine
+  |-- authoritative account/order ownership and state checks
+  |-- authoritative order processing and financial calculations
+  v
+Supabase persistence / Engine operational store
+```
+
+Worker تنها gateway سفارشات است و endpoint داخلی Engine آن:
+`POST /internal/v1/order-intents`
+
+چهار operation پشتیبانی‌شده:
+- `place_order`
+- `modify_order`
+- `cancel_order`
+- `close_order`
+
+## 2. مرزبندی معماری و تصمیم‌های قطعی
+
+- [x] Worker فقط gateway سفارشات است؛ نه gateway واریز/برداشت.
+- [x] Engine مرجع نهایی مالکیت حساب/سفارش، وضعیت حساب و تصمیم معاملاتی است.
+- [x] Worker نباید به جداول معاملاتی Supabase مانند `trading_accounts` دسترسی مستقیم داشته باشد.
+- [x] Worker نباید `SUPABASE_SERVICE_ROLE_KEY` داشته باشد.
+- [x] هویت کاربر فقط از claim امضاشده `sub` در Supabase JWT استخراج می‌شود؛ `user_id` ارسالی کلاینت قابل اعتماد نیست.
+- [x] Worker محاسبات معاملاتی، مارجین، PnL یا Liquidation انجام نمی‌دهد.
+- [x] قیمت‌ها خارج از این Worker و از مسیر مستقل Price Worker توزیع می‌شوند.
+- [x] درخواست مبهم Engine به‌صورت موفقیت قطعی گزارش نمی‌شود و Worker retry خودکار ندارد.
+- [x] تاریخچه سفارش و داده مالی در Worker ذخیره نمی‌شود؛ Durable Object فقط برای rate limiting است.
+- [x] هیچ جدول جدید Supabase یا تغییر schema برای Order Worker در این مراحل ایجاد نشده است.
+
+**مرزبندی جریان مالی:** واریز، برداشت و balance adjustment خارج از Order Worker هستند. طبق معماری TrustMoney، این رویدادهای مالی در صف durable سمت Supabase قرار می‌گیرند و Engine آن‌ها را پردازش می‌کند؛ README این مخزن نباید این جریان را «Supabase مستقیم و بدون Engine» توصیف کند.
+
+## 3. تاریخچه کارهای انجام‌شده
+
+تمام موارد زیر در شاخه‌های توسعه و PRها پیاده‌سازی شده‌اند؛ این به معنی Merge شدن در `main` یا Deploy شدن نیست.
+
+### Stage 1 — Worker / Engine boundary
+- [x] حذف lookup مستقیم Worker از `trading_accounts`.
+- [x] حذف نیاز به `SUPABASE_SERVICE_ROLE_KEY`.
+- [x] تأیید JWT با Supabase JWKS و استخراج `user_id` از `sub`.
+- [x] واگذاری account/order ownership و trading authorization به Engine.
+- [x] مستندسازی محدوده Worker به‌عنوان gateway چهار عملیات سفارش.
+
+### Stage 2 — Engine contract alignment
+- [x] پذیرش UUIDهای معتبر مستقل از نسخه، شامل UUIDv7.
+- [x] اعتبارسنجی Decimal بدون تبدیل به JavaScript Number و بدون از دست رفتن دقت.
+- [x] ساخت payload با allowlist صریح فیلدهای مجاز.
+- [x] پوشش چهار operation و حفظ status/body پاسخ Engine.
+
+### Stage 3 — Timeout و تحویل مبهم
+- [x] فقط یک تلاش Engine POST برای هر درخواست ورودی؛ بدون retry خودکار.
+- [x] پاسخ HTTP 502 با outcome=unknown برای timeout و transport failure.
+- [x] اعلام retry فقط با همان `request_id` و payload دقیقاً یکسان.
+- [x] تست اینکه در timeout/transport failure فقط یک فراخوانی Engine انجام می‌شود.
+- [ ] محدودیت replay-stability سمت Engine هنوز باید رفع شود؛ شرح Stage 10.
+
+### Stage 4 — JWKS و معنای خطاهای احراز هویت
+- [x] timeout چهارثانیه‌ای دریافت JWKS.
+- [x] تفکیک خطای زیرساخت احراز هویت (503) از JWT نامعتبر (401).
+- [x] تست JWKS unavailable، timeout، JSON/key set خراب و token نامعتبر.
+
+### Stage 5 — وابستگی‌های قابل تکرار
+- [x] ایجاد `package-lock.json` با Node.js 22.23.5 و npm 10.9.9.
+- [x] استفاده از `npm ci` در CI.
+- [x] حذف workflow موقت تولید lockfile.
+
+### Stage 6 — اعتبارسنجی Runtime Config و بازبینی انتقال به Engine
+- [x] اعتبارسنجی fail-closed تنظیمات قبل از پردازش درخواست.
+- [x] الزام HTTPS برای URLهای سرویس؛ استثنای loopback فقط برای توسعه Engine.
+- [x] رد URLهای نمونه/نامعتبر، Origin نامعتبر و Worker token خالی/نمونه‌ای.
+- [x] ساخت امن endpoint ثابت `/internal/v1/order-intents`.
+- [x] ثبت این یافته امنیتی: `X-Worker-Token` به‌تنهایی محدودیت شبکه‌ای Engine را اثبات نمی‌کند.
+- [ ] Cloudflare Access یا mTLS در Engine ingress هنوز بررسی/اعمال/تأیید نشده است.
+
+### Stage 7 — Correlation ID و Structured Logging امن
+- [x] تولید UUID مستقل در Worker برای هر درخواست؛ نادیده گرفتن correlation ID ورودی کلاینت.
+- [x] برگرداندن `x-correlation-id` به کلاینت و forward کردن همان مقدار به Engine.
+- [x] رویداد JSON با نام `order_worker.request.completed`.
+- [x] حذف JWT، Authorization، secret، body، شناسه‌های کاربر/حساب/سفارش، symbol و Engine response body از log.
+- [x] تست redaction و correlation propagation.
+- [ ] ingestion این header در logهای Engine هنوز جداگانه باید پیاده‌سازی شود.
+- [ ] Logpush، نگه‌داری مرکزی، dashboard و alerting هنوز راه‌اندازی نشده‌اند.
+
+## 4. شواهد تست و وضعیت CI
+
+آخرین شواهد ثبت‌شده برای head شاخه `operational-security-hardening`:
+
+- Commit: `e2fef1b38c4de3f5aaa68153d043035f607bfb74`
+- `npm ci`: تعداد 87 package نصب؛ 88 package بررسی؛ 0 vulnerability.
+- TypeScript typecheck: موفق.
+- Unit tests: **32 passed, 0 failed**.
+- Wrangler 4.171.0 dry-run bundle: موفق.
+- Durable Object migration validation: موفق.
+- CI push: [47723374275](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47723374275)
+- CI PR: [47723384159](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47723384159)
+
+**محدودیت شواهد:** این‌ها تست‌های CI، unit و bundle validation هستند؛ تست زنده Cloudflare Runtime، اتصال واقعی به Engine یا E2E با Supabase محسوب نمی‌شوند.
+
+## 5. وضعیت GitHub در آخرین بازبینی
+
+| مورد | وضعیت |
+|---|---|
+| `main` | دست‌نخورده؛ Merge نشده |
+| PR #1 | Open / Draft؛ base شاخه اصلی توسعه پیش‌تولید |
+| PR #2 | Open / Draft؛ stacked روی شاخه PR #1 |
+| ترتیب ادغام در آینده | ابتدا PR #1، سپس PR #2 |
+| آخرین head شناخته‌شده PR #2 | `e2fef1b38c4de3f5aaa68153d043035f607bfb74` |
+| Merge | انجام نشده |
+| Cloudflare Deploy | انجام نشده |
+
+- [PR #1 — Pre-production hardening](https://github.com/heydarlouam/trustmoney-order-worker/pull/1)
+- [PR #2 — Stages 4–7](https://github.com/heydarlouam/trustmoney-order-worker/pull/2)
+
+این اطلاعات snapshot زمان بازبینی هستند؛ قبل از هر تصمیم Merge باید وضعیت و SHAها دوباره از GitHub خوانده شوند.
+
+## 6. نقشه راه باقی‌مانده تا Production
+
+هر Stage باید مستقل انجام شود: بررسی → تصمیم → پیاده‌سازی → تست → مستندسازی → بازبینی. تا بسته‌شدن یک Stage سراغ Stage بعدی نمی‌رویم.
+
+### Stage 8 — محافظت شبکه‌ای Worker → Engine
+**وضعیت: [ ] باز — اقدام بعدی**
+
+- [ ] بررسی read-only کد Engine و مسیر ingress فعلی.
+- [ ] مشخص کردن اینکه Engine پشت Cloudflare Access، Tunnel، firewall یا ingress عمومی است.
+- [ ] طراحی Cloudflare Access Service Token به‌عنوان گزینه پیشنهادی اولیه.
+- [ ] تأیید اینکه Engine ingress همان Access policy را enforce می‌کند.
+- [ ] توافق روی headerهای Access و مسیر امن نگه‌داری secret.
+- [ ] افزودن forwarding در Worker فقط پس از اثبات و هماهنگی سمت مقصد.
+- [ ] تست منفی: درخواست بدون Access identity رد شود.
+- [ ] تست مثبت: فقط درخواست دارای هویت سرویس مجاز به endpoint برسد.
+- [ ] مستندسازی و بستن Stage.
+
+**قید:** فعلاً فقط بررسی read-only مجاز است. تغییر Engine، Cloudflare account، Access policy، ingress، secret یا Production نیازمند تأیید صریح جداگانه است. صرفاً اضافه‌کردن header در Worker امنیت ایجاد نمی‌کند مگر Engine ingress آن را enforce کند.
+
+### Stage 9 — اتصال واقعی و E2E در Staging
+**وضعیت: [ ] باز — پس از آماده‌شدن مسیر امن**
+
+- [ ] تست `place_order` برای Market، Limit و Stop.
+- [ ] تست `modify_order` برای فیلدهای مجاز از جمله SL/TP.
+- [ ] تست `cancel_order`.
+- [ ] تست `close_order`.
+- [ ] تست مالکیت: کاربر A نتواند سفارش/حساب کاربر B را تغییر دهد.
+- [ ] تست حفظ status/body پاسخ Engine در Worker.
+- [ ] تست timeout و نتیجه unknown؛ بدون موفقیت کاذب.
+- [ ] تست سه سفارش مستقل با سه `request_id` متفاوت.
+- [ ] ثبت نتایج و شناسه‌های تست غیرحساس؛ عدم استفاده از حساب Production.
+
+### Stage 10 — Replay-stable Idempotency در هماهنگی با Engine
+**وضعیت: [ ] باز — وابستگی Engine**
+
+- [ ] بازبینی مجدد Engine PR #27 و وضعیت فعلی آن.
+- [ ] اطمینان از اینکه receipt تکراری پیش از precheckهای mutable بازار resolve می‌شود.
+- [ ] همان `request_id` و payload یکسان، پاسخ پذیرش اولیه را بازپخش کند.
+- [ ] استفاده مجدد از همان ID با user/operation/payload متفاوت رد شود.
+- [ ] تست تغییر وضعیت بازار بین درخواست اولیه و retry.
+- [ ] عدم افزودن retry خودکار یا receipt store موازی در Worker.
+- [ ] ثبت شواهد و هماهنگ‌سازی قرارداد client retry.
+
+### Stage 11 — تست Runtime واقعی Durable Object
+**وضعیت: [ ] باز — Staging**
+
+- [ ] بررسی migration و binding در محیط Staging.
+- [ ] تست درخواست‌های هم‌زمان و مرز rate limit (۲۰ مجاز، درخواست ۲۱ رد).
+- [ ] تست آغاز پنجره جدید.
+- [ ] تست جداسازی شمارنده کاربران.
+- [ ] تست restart/recovery و خطاهای runtime.
+- [ ] ثبت نتایج زنده؛ تست mock به‌تنهایی کافی نیست.
+
+### Stage 12 — Observability عملیاتی
+**وضعیت: [ ] باز**
+
+- [ ] بررسی خروجی log واقعی Cloudflare.
+- [ ] راه‌اندازی Logpush با حداقل retention موردنیاز.
+- [ ] مقصد مرکزی امن برای logها.
+- [ ] dashboard برای status، duration و outcome.
+- [ ] alert برای 5xx، timeout و JWKS failures.
+- [ ] هم‌بستگی logهای Worker و Engine با `x-correlation-id`.
+- [ ] بررسی redaction در مسیر کامل جمع‌آوری log.
+
+### Stage 13 — پیکربندی و مدیریت Secretها
+**وضعیت: [ ] باز — فقط پس از عبور از gateهای Staging**
+
+- [ ] تعیین URLهای واقعی و محیط‌های مجزا.
+- [ ] تعیین دقیق CORS Originهای مجاز.
+- [ ] ثبت Secretها فقط از مسیر امن Cloudflare/Engine؛ نه در Git، Issue یا Chat.
+- [ ] تدوین و تمرین rotation برای Worker token و Access service token.
+- [ ] تأیید APP_ENV و fail-closed بودن تنظیمات.
+- [ ] بازبینی دسترسی‌های عملیاتی و حداقل سطح دسترسی.
+
+### Stage 14 — Final Review، Merge و انتشار کنترل‌شده
+**وضعیت: [ ] باز — نیازمند اجازه صریح**
+
+- [ ] بازبینی نهایی diff و تمام PRها.
+- [ ] اجرای CI نهایی روی commitهای دقیق مورد انتشار.
+- [ ] تأیید ترتیب Merge: PR #1 سپس PR #2.
+- [ ] دریافت اجازه صریح پیش از هر Merge.
+- [ ] برنامه Deploy و rollback.
+- [ ] دریافت اجازه صریح پیش از Deploy.
+- [ ] Smoke test پس از Deploy.
+- [ ] پایش log/alert و تأیید سلامت.
+- [ ] ثبت نسخه، commit SHA، زمان و نتیجه انتشار.
+
+## 7. معیار «آماده Production»
+
+تا وقتی همه موارد زیر با شواهد بسته نشده‌اند، پروژه Production-ready نیست:
+
+- [ ] مسیر شبکه‌ای Engine فقط هویت Worker را بپذیرد و این محدودیت در ingress enforce شده باشد.
+- [ ] E2E چهار operation در Staging موفق باشد.
+- [ ] Replay-stable idempotency در Engine اثبات شده باشد.
+- [ ] Durable Object در Cloudflare Runtime واقعی تست شده باشد.
+- [ ] Logpush/alerting و correlation end-to-end فعال و بررسی شده باشند.
+- [ ] Secret rotation و configuration runbook آماده باشد.
+- [ ] Final review و CI روی SHA انتشار موفق باشد.
+- [ ] Merge و Deploy با تأیید صریح مالک پروژه انجام شده باشد.
+- [ ] Smoke test و rollback plan آماده و بررسی شده باشند.
+
+## 8. قواعد ادامه کار
+
+1. در هر لحظه فقط روی Stage جاری کار می‌کنیم.
+2. Stage با کدنویسی تمام نمی‌شود؛ تست و مستندات و شواهد هم لازم است.
+3. هیچ موردی صرفاً به‌خاطر نوشته‌شدن در برنامه، تیک تکمیل نمی‌خورد.
+4. بررسی read-only از تغییر عملیاتی جداست.
+5. هیچ Merge، Deploy، تغییر Production، تغییر Engine/Supabase یا تغییر Cloudflare account بدون تأیید صریح انجام نمی‌شود.
+6. خطاها و شناسه‌های API/Worker در محصول باید انگلیسی بمانند؛ مستندات پروژه می‌توانند فارسی باشند.
+7. این فایل مرجع وضعیت و برنامه است؛ بعد از هر Stage باید به‌روزرسانی شود.
+
+---
+
+**وضعیت فعلی در یک جمله:** Stage 1 تا 7 در شاخه‌های توسعه پیاده‌سازی و CI آن‌ها تأیید شده؛ Stage 8 هنوز باز است و پروژه هنوز به اتصال عملیاتی Staging، تأیید Production یا انتشار نرسیده است.
