@@ -184,7 +184,7 @@ curl -X POST https://<your-worker>.workers.dev/v1/order-intents \
 ## ردیابی درخواست و Logging عملیاتی
 
 - Worker برای هر درخواست یک `x-correlation-id` تصادفی و مستقل تولید می‌کند؛ مقدار ارسالی کلاینت پذیرفته نمی‌شود.
-- همین شناسه در هدر `x-correlation-id` به پاسخ کلاینت و درخواست Engine اضافه می‌شود تا دو سمت با یک شناسه قابل تطبیق باشند.
+- همین شناسه در هدر `x-correlation-id` به پاسخ کلاینت و درخواست Engine اضافه می‌شود. برای ثبت آن در Logهای خود Engine، پشتیبانی و تنظیم جداگانه در Engine لازم است و در این مرحله تغییری در Engine انجام نشده است.
 - برای هر درخواست یک رویداد JSON با نام `order_worker.request.completed` ثبت می‌شود که فقط شامل شناسه هم‌بستگی، HTTP method، مسیر ثابت، status، مدت‌زمان اجرا و دسته‌بندی نتیجه است.
 - رویدادهای HTTP 5xx با `console.error` و سایر نتایج با `console.log` ثبت می‌شوند؛ خطاها و پاسخ‌های upstream به‌صورت خام Log نمی‌شوند.
 - JWT، Authorization header، Worker token، بدنه درخواست، user/account/order ID، نماد و پاسخ Engine عمداً وارد Log نمی‌شوند.
