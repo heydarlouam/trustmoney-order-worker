@@ -101,6 +101,75 @@ function allowedOrigins(env: Env): Set<string> {
   return new Set((env.ALLOWED_ORIGIN ?? "").split(",").map((origin) => origin.trim()).filter(Boolean));
 }
 
+/**
+ * Validate deployment configuration before processing authenticated order traffic.
+ * Never include configuration values in the response: they may contain secrets.
+ */
+function isValidRuntimeConfig(env: Env): boolean {
+  if (env.APP_ENV !== undefined && env.APP_ENV !== "development" && env.APP_ENV !== "production") {
+    return false;
+  }
+  const production = env.APP_ENV === "production";
+  if (
+    typeof env.ENGINE_WORKER_TOKEN !== "string" ||
+    env.ENGINE_WORKER_TOKEN.trim() === "" ||
+    env.ENGINE_WORKER_TOKEN !== env.ENGINE_WORKER_TOKEN.trim()
+  ) {
+    return false;
+  }
+
+  const isValidServiceUrl = (value: string, allowLocalHttp: boolean): boolean => {
+    if (typeof value !== "string" || value.trim() !== value || value === "") return false;
+    try {
+      const parsed = new URL(value);
+      const localHttp =
+        allowLocalHttp &&
+        parsed.protocol === "http:" &&
+        ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname);
+      if (parsed.protocol !== "https:" && !localHttp) return false;
+      if (parsed.username !== "" || parsed.password !== "") return false;
+      if (parsed.search !== "" || parsed.hash !== "") return false;
+      if (parsed.pathname !== "/" && parsed.pathname !== "") return false;
+      if (
+        production &&
+        (parsed.hostname === "example.com" ||
+          parsed.hostname.endsWith(".example.com") ||
+          parsed.hostname.includes("YOUR-PROJECT-REF"))
+      ) {
+        return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  if (!isValidServiceUrl(env.ENGINE_BASE_URL, !production)) return false;
+  if (!isValidServiceUrl(env.SUPABASE_URL, false)) return false;
+
+  const configuredOrigins = (env.ALLOWED_ORIGIN ?? "")
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+  for (const origin of configuredOrigins) {
+    try {
+      const parsed = new URL(origin);
+      if (
+        parsed.origin !== origin ||
+        (parsed.protocol !== "https:" && !( !production && parsed.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname))) ||
+        parsed.username !== "" ||
+        parsed.password !== "" ||
+        (production && (parsed.hostname === "example.com" || parsed.hostname.endsWith(".example.com")))
+      ) {
+        return false;
+      }
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
 function requestOriginAllowed(request: Request, env: Env): boolean {
   const origin = request.headers.get("origin");
   return origin === null || allowedOrigins(env).has(origin);
@@ -501,7 +570,7 @@ async function forwardToEngine(
   const timeout = setTimeout(() => controller.abort(), 8_000);
   try {
     const engineResponse = await fetch(
-      `${env.ENGINE_BASE_URL}/internal/v1/order-intents`,
+      new URL("/internal/v1/order-intents", env.ENGINE_BASE_URL).toString(),
       {
         method: "POST",
         headers: {
@@ -555,6 +624,11 @@ export default {
     const url = new URL(request.url);
     if (url.pathname !== "/v1/order-intents" || request.method !== "POST") {
       return json({ error: "not_found" }, 404, corsHeaders(request, env));
+    }
+
+    // Fail closed on missing, malformed, or placeholder deployment settings.
+    if (!isValidRuntimeConfig(env)) {
+      return json({ error: "worker_configuration_invalid" }, 503, corsHeaders(request, env));
     }
 
     // 1) Authenticate: require a valid Supabase access token.
