@@ -83,7 +83,7 @@ trustmoney-order-worker/
 
 ```bash
 cd trustmoney-order-worker
-npm install
+npm ci
 ```
 
 ### ۲) مقداردهی متغیرهای غیرمحرمانه (`wrangler.toml`)
@@ -107,6 +107,19 @@ wrangler secret put ENGINE_WORKER_TOKEN
 ```
 
 > ⚠️ تنها Secret لازم در Worker، `ENGINE_WORKER_TOKEN` است. اعتبارسنجی JWT با کلید عمومی JWKS انجام می‌شود؛ نه JWT Secret لازم است و نه Supabase Service Role.
+
+### اعتبارسنجی تنظیمات Runtime
+
+Worker پیش از احراز هویت و پردازش هر درخواست سفارش، تنظیمات ضروری را بررسی می‌کند. در صورت نبودن یا نامعتبر بودن تنظیمات، درخواست با HTTP 503 و خطای انگلیسی `worker_configuration_invalid` رد می‌شود؛ مقادیر تنظیمات یا Secretها در پاسخ افشا نمی‌شوند.
+
+- `ENGINE_BASE_URL` باید URL معتبر HTTPS، بدون credential، query، fragment یا path اضافی باشد. در توسعه فقط آدرس HTTP روی loopback مجاز است.
+- `SUPABASE_URL` باید HTTPS و بدون credential، query، fragment یا path اضافی باشد.
+- `ENGINE_WORKER_TOKEN` باید مقدار غیرخالی و غیرنمونه‌ای باشد.
+- `ALLOWED_ORIGIN` فقط Origin دقیق و معتبر می‌پذیرد؛ wildcard و path مجاز نیست.
+- در `APP_ENV=production`، URLهای نمونه مانند `*.example.com` و مقدار نمونه Project Reference رد می‌شوند.
+- آدرس مقصد Engine با URL resolution صریح ساخته می‌شود تا path ورودی نتواند endpoint داخلی را تغییر دهد.
+
+این کنترل‌ها جایگزین تنظیم واقعی URLها و Secret در Cloudflare نیستند؛ آن مقادیر باید در زمان راه‌اندازی جداگانه تنظیم شوند.
 
 ### ۴) اجرای محلی برای تست
 
@@ -178,7 +191,7 @@ curl -X POST https://<your-worker>.workers.dev/v1/order-intents \
 | 🔴 بالا | تنظیمات واقعی Cloudflare | تنظیم مقادیر واقعی `ENGINE_BASE_URL`، `SUPABASE_URL` و `ALLOWED_ORIGIN` هنوز انجام نشده است. Durable Object namespace از طریق Wrangler migration تعریف شده و در Deploy ساخته می‌شود. |
 | 🔴 بالا | تنظیم Secretهای Production | `ENGINE_WORKER_TOKEN` باید مستقیماً در Cloudflare تنظیم شود؛ هیچ مقداری نباید در Git قرار بگیرد. |
 | 🔴 بالا | تست End-to-End | پس از استقرار Engine V3 و پیکربندی Worker باید ثبت/ویرایش/لغو/بستن سفارش با حساب واقعی آزمایشی بررسی شود. |
-| 🟠 متوسط | محافظت مستقل مسیر Worker به Engine | بررسی Cloudflare Access یا mTLS برای افزودن لایه‌ای مستقل در کنار `X-Worker-Token`. |
+| 🟠 متوسط | محافظت مستقل مسیر Worker به Engine | هنوز Cloudflare Access یا mTLS در کد/مقصد فعال و تأیید نشده است. `X-Worker-Token` یک لایه احراز هویت برنامه‌ای است و به‌تنهایی اثبات‌کننده محدود بودن دسترسی شبکه‌ای به Engine نیست؛ باید روی مقصد Engine نیز Access یا mTLS enforce شود. |
 | 🟠 متوسط | Runbook چرخش Secretها | روش امن rotation برای `ENGINE_WORKER_TOKEN` باید تعریف و تمرین شود. |
 | 🟡 پایین | Logging و alerting ساخت‌یافته | اتصال Logpush یا ابزار observability و تعریف هشدارهای عملیاتی. |
 | 🟡 پایین | جلوگیری از replay در لایه Gateway | نیازمندی و راهکار nonce/idempotency در Gateway باید با idempotency موتور و Supabase هماهنگ شود؛ نباید فقط یک cache موازی و ناسازگار اضافه شود. |
