@@ -53,6 +53,9 @@ const UUID_RE =
 const RATE_LIMIT_WINDOW_SECONDS = 10;
 const RATE_LIMIT_MAX_REQUESTS = 20; // per user, per window
 const MAX_REQUEST_BODY_BYTES = 16 * 1024;
+const MAX_JWKS_RESPONSE_BODY_BYTES = 64 * 1024;
+const MAX_ENGINE_RESPONSE_BODY_BYTES = 64 * 1024;
+const JWKS_UNKNOWN_KID_REFRESH_COOLDOWN_MS = 30_000;
 
 // ---------------------------------------------------------------------------
 // Small helpers
@@ -66,6 +69,35 @@ function json(body: unknown, status: number, extraHeaders?: HeadersInit): Respon
       ...extraHeaders,
     },
   });
+}
+
+async function readBoundedResponseText(response: Response, maxBytes: number): Promise<string | null> {
+  const reader = response.body?.getReader();
+  if (!reader) return "";
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        return null;
+      }
+      chunks.push(value);
+    }
+  } catch (error) {
+    await reader.cancel().catch(() => undefined);
+    throw error;
+  }
+  const bytes = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
 }
 
 async function readBoundedBody(request: Request): Promise<string | null> {
@@ -233,6 +265,8 @@ interface SupabaseJwks {
 }
 
 let jwksCache: { url: string; expiresAt: number; keys: SupabaseJwk[] } | null = null;
+// Unknown-kid refreshes are attacker-triggerable before authentication succeeds.
+let lastForcedJwksRefresh: { url: string; at: number } | null = null;
 const JWKS_CACHE_TTL_MS = 5 * 60 * 1000;
 const JWKS_FETCH_TIMEOUT_MS = 4_000;
 
@@ -273,7 +307,9 @@ async function fetchSupabaseJwks(supabaseUrl: string, forceRefresh = false): Pro
     });
     if (!response.ok) throw new JwksUnavailableError();
     try {
-      payload = (await response.json()) as SupabaseJwks;
+      const body = await readBoundedResponseText(response, MAX_JWKS_RESPONSE_BODY_BYTES);
+      if (body === null) throw new JwksUnavailableError();
+      payload = JSON.parse(body) as SupabaseJwks;
     } catch {
       throw new JwksUnavailableError();
     }
@@ -307,6 +343,16 @@ async function findVerificationKey(supabaseUrl: string, kid: string): Promise<Cr
   let jwk = keys.find((candidate) => candidate.kid === kid);
   // A newly rotated key may not be in the short-lived cache; refresh once.
   if (!jwk) {
+    const jwksUrl = `${supabaseUrl.replace(/\/$/, "")}/auth/v1/.well-known/jwks.json`;
+    const now = Date.now();
+    if (
+      lastForcedJwksRefresh?.url === jwksUrl &&
+      now - lastForcedJwksRefresh.at < JWKS_UNKNOWN_KID_REFRESH_COOLDOWN_MS
+    ) {
+      throw new Error("unknown_signing_key");
+    }
+    // Set before awaiting fetch so concurrent unknown-kid requests cannot each refresh.
+    lastForcedJwksRefresh = { url: jwksUrl, at: now };
     keys = await fetchSupabaseJwks(supabaseUrl, true);
     jwk = keys.find((candidate) => candidate.kid === kid);
   }
@@ -601,7 +647,18 @@ async function forwardToEngine(
         502
       );
     }
-    const text = await engineResponse.text();
+    const text = await readBoundedResponseText(engineResponse, MAX_ENGINE_RESPONSE_BODY_BYTES);
+    if (text === null) {
+      return json(
+        {
+          error: "engine_response_too_large_outcome_unknown",
+          request_id: intent.request_id,
+          outcome: "unknown",
+          retry_with_same_request_id: true,
+        },
+        502
+      );
+    }
     return new Response(text, {
       status: engineResponse.status,
       headers: { "content-type": "application/json; charset=utf-8" },
