@@ -224,13 +224,13 @@ This stage does not claim live Engine end-to-end execution. Engine V3 has not ye
 
 - Added a gateway-generated UUID correlation ID for every request handled by the Worker. Client-provided `x-correlation-id` values are intentionally ignored to prevent caller-controlled identifiers from being treated as trusted trace IDs.
 - Returned the generated ID in the response's `x-correlation-id` header and exposed that response header for browser clients.
-- Forwarded the same ID to Engine using the `x-correlation-id` request header. This is additive transport metadata; it does not change the OrderIntent JSON contract or the Engine endpoint.
+- Forwarded the same ID to Engine using the `x-correlation-id` request header. This is additive transport metadata; it does not change the OrderIntent JSON contract or the Engine endpoint. Engine-side log ingestion of this header requires a separate Engine change and is not claimed complete here.
 - Added one structured JSON completion event per Worker request: `order_worker.request.completed`.
 - The event contains only correlation ID, HTTP method, fixed request path, response status, elapsed milliseconds, and a coarse outcome classification.
 - HTTP 5xx completion events use `console.error`; other outcomes use `console.log`.
 - Added a generic HTTP 500 fallback for unexpected uncaught handler errors. Raw exception objects and messages are never logged or returned.
 - No JWT, Authorization header, Worker secret, request body, user/account/order identifiers, trading symbol, or Engine response body is included in application logs.
-- Added a deterministic test proving the generated ID is not caller-controlled, is forwarded to Engine, is returned to the caller, and that representative credentials and trading payload values do not appear in the emitted log event.
+- Added deterministic tests proving the generated ID is not caller-controlled, is forwarded to Engine, is returned to the caller, representative credentials and trading payload values do not appear in success logs, and upstream 5xx response bodies are not copied into application logs.
 
 ### Verification boundary
 
