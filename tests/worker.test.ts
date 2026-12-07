@@ -454,3 +454,53 @@ test("keeps invalid JWTs as 401 when JWKS retrieval succeeds", async () => {
   assert.equal(response.status, 401);
   assert.deepEqual(await response.json(), { error: "invalid_or_expired_token" });
 });
+
+
+test("fails closed before authentication when production Engine URL is not HTTPS", async () => {
+  const token = await makeToken();
+  const invalidEnv = {
+    ...env,
+    APP_ENV: "production" as const,
+    ENGINE_BASE_URL: "http://engine.production.test.invalid",
+    RATE_LIMITER: undefined,
+  };
+  const response = await worker.fetch(request(token), invalidEnv);
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "worker_configuration_invalid" });
+});
+
+test("rejects placeholder production service URLs", async () => {
+  const token = await makeToken();
+  const invalidEnv = {
+    ...env,
+    APP_ENV: "production" as const,
+    ENGINE_BASE_URL: "https://engine.internal.example.com",
+  };
+  const response = await worker.fetch(request(token), invalidEnv);
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "worker_configuration_invalid" });
+});
+
+test("rejects malformed or non-origin CORS configuration before authentication", async () => {
+  const token = await makeToken();
+  const invalidEnv = { ...env, ALLOWED_ORIGIN: "https://app.test.invalid/unexpected-path" };
+  const response = await worker.fetch(request(token), invalidEnv);
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "worker_configuration_invalid" });
+});
+
+test("rejects an insecure Supabase JWKS URL before authentication", async () => {
+  const token = await makeToken();
+  const invalidEnv = { ...env, SUPABASE_URL: "http://jjzrgbbobhpjjduegeal.supabase.co" };
+  const response = await worker.fetch(request(token), invalidEnv);
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "worker_configuration_invalid" });
+});
+
+test("rejects an empty Engine worker token before authentication", async () => {
+  const token = await makeToken();
+  const invalidEnv = { ...env, ENGINE_WORKER_TOKEN: "   " };
+  const response = await worker.fetch(request(token), invalidEnv);
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "worker_configuration_invalid" });
+});
