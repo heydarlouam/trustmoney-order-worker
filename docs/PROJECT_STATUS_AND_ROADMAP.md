@@ -276,7 +276,7 @@ Stage 9 و Stage 10 دو خروجی جدا دارند اما تست E2E مربو
 
 ## 10. Stage 8 — Read-only Engine ingress audit (2026-12-07)
 
-**Read-only repository inspection completed; ingress security acceptance remains BLOCKED pending hosting/network evidence.**
+**Read-only repository inspection completed; Runflare is identified as the intended host, but ingress security acceptance remains BLOCKED pending actual network-policy evidence.**
 
 ### Engine mainline facts inspected
 
@@ -297,7 +297,7 @@ Repository: `heydarlouam/trustmoney_engine_v3`, branch `main`.
 
 ### What cannot be verified from the repository
 
-- Actual Engine hosting provider, public/private origin status, listener binding, firewall/security-group rules, reverse proxy, Cloudflare Tunnel, Cloudflare Access application/policy, mTLS, and origin bypass protection.
+- Actual Runflare ingress exposure, public/private origin status, listener binding, firewall/IP restrictions, reverse proxy, Cloudflare Tunnel, Cloudflare Access application/policy, mTLS, and origin bypass protection.
 - Whether Access identity headers are stripped/replaced at ingress and cryptographically validated before the request reaches FastAPI.
 - Whether `/health` and `/ready` are intentionally public or restricted at the hosting edge.
 

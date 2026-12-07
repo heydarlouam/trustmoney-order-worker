@@ -244,3 +244,25 @@ This stage does not claim live Engine end-to-end execution. Engine V3 has not ye
 - Unit coverage validates the Worker logging contract and redaction behavior; it does not prove Cloudflare account-level log retention, Logpush delivery, alert routing, or external observability integrations.
 - Logpush, centralized retention, dashboards, and alert thresholds remain operational configuration tasks and are not claimed complete.
 - No Cloudflare account settings, production secrets, Engine code/ingress, Supabase resources, merge, or deployment were changed.
+
+
+## 15. Stage 6 corrective hardening — mandatory APP_ENV
+
+A post-implementation security review found that an omitted `APP_ENV` was implicitly treated as Development. That could allow a misconfigured deployment to use the development-only in-memory rate limiter and loopback HTTP exception.
+
+Correction:
+- `APP_ENV` is required in the Worker environment contract.
+- Only `development` and `production` are accepted.
+- Missing or unknown values fail closed with HTTP 503 `worker_configuration_invalid`.
+- `.dev.vars.example` explicitly sets `APP_ENV=development`; `wrangler.toml` explicitly sets `APP_ENV=production`.
+- Added a regression test for missing and unknown values.
+
+Verification on implementation commit `bf079bdf7581fbd9f1fea22ceacc8057e7ea635c`:
+- Push CI [47730000974](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47730000974): passed.
+- Pull-request CI [47730006733](https://github.com/heydarlouam/trustmoney-order-worker/actions/runs/47730006733): passed.
+- `npm ci`: 87 packages installed; 88 audited; 0 vulnerabilities.
+- TypeScript typecheck: passed.
+- Unit tests: **33 passed, 0 failed**.
+- Wrangler 4.171.0 dry-run and Durable Object migration validation: passed.
+
+This verifies the code on the PR branch only. It does not claim live Cloudflare Runtime, Engine E2E, merge, or deployment.
