@@ -23,7 +23,7 @@
 | Stage 8 — سخت‌سازی کد Worker (redirect، bounded responses، JWKS refresh) | [x] تکمیل و CI تأیید شده |
 | Stage 8 — امنیت شبکه‌ای ingress بین Worker و Engine | [ ] به درخواست کاربر تا مرحله بعدی به تعویق افتاده؛ پیش از Production بازبینی می‌شود |
 | Stage 9 — اتصال و E2E در Staging | [ ] باز |
-| Stage 10 — Replay-stable idempotency در Engine | [ ] باز؛ Engine PR #26 (Draft)؛ PR #27 superseded و ادغام‌نشده |
+| Stage 10 — Replay-stable idempotency در Engine | [~] PR #26 در `production-readiness` ادغام شده و کدهای منتخب در `integration/engine-refactor` جمع شده‌اند؛ تست نهایی و E2E هنوز Gate است |
 | Stage 11 — تست Durable Object در Runtime واقعی | [ ] باز |
 | Stage 12 — Logpush و Monitoring | [ ] باز |
 | Stage 13 — تنظیمات و Secret Management | [ ] باز |
@@ -67,7 +67,7 @@ sequenceDiagram
 - Worker به جداول معاملاتی Supabase دسترسی مستقیم ندارد و نباید SUPABASE_SERVICE_ROLE_KEY داشته باشد.
 - Worker منطق سفارش، محاسبات مالی، PnL، Margin یا Liquidation را اجرا نمی‌کند.
 - قیمت‌ها از مسیر مستقل BiQuote → Price Worker توزیع می‌شوند؛ Order Worker مسئول قیمت نیست.
-- Worker فقط برای سفارش است؛ deposit، withdrawal و balance adjustment خارج از محدوده آن هستند و طبق معماری TrustMoney از صف رویدادهای مالی Supabase توسط Engine پردازش می‌شوند.
+- Worker فقط برای سفارش است؛ deposit، withdrawal و balance adjustment خارج از محدوده آن هستند و مستقیماً با RPCهای احراز هویت‌شده Supabase انجام می‌شوند. Engine هیچ `financial_events` را Poll/Claim/Lease/Apply نمی‌کند؛ این جدول دفتر Audit/Idempotency/Result در Supabase است.
 - Worker تاریخچه معاملاتی یا مالی نگه نمی‌دارد؛ Durable Object این پروژه برای rate limiting است.
 
 ## قابلیت‌های پیاده‌سازی‌شده تا Stage 7
@@ -155,7 +155,7 @@ Worker تنظیمات را fail-closed اعتبارسنجی می‌کند. در 
 - همان request_id قبلی استفاده شود.
 - payload باید دقیقاً یکسان باشد.
 - Worker retry خودکار انجام نمی‌دهد.
-- تضمین replay-stable کامل هنوز وابسته به تکمیل زنجیره Engine PRهای #24، #25 و #26 است. PR #26 روی دو PR قبلی stack شده؛ PR #27 بسته و ادغام‌نشده است. جزئیات در سند وضعیت آمده است.
+- اصلاحات Engine PRهای #24، #25 و #26 در `production-readiness` ادغام شده‌اند و نسخه‌های منتخب در `integration/engine-refactor` جمع شده‌اند. پذیرش نهایی، اجرای تست‌ها و E2E هنوز Gate هستند؛ PR #27 superseded شده و نباید جداگانه ادغام شود. وضعیت کلی در [چک‌لیست اصلی Engine](https://github.com/heydarlouam/trustmoney_engine_v3/blob/integration/engine-refactor/PRODUCTION_MASTER_CHECKLIST.md) پیگیری می‌شود.
 
 ## مجوز تغییر و انتشار
 
