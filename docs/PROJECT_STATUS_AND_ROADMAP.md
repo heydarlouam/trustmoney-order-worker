@@ -1,5 +1,7 @@
 # TrustMoney Order Worker — وضعیت فعلی و نقشه راه
 
+> **وضعیت بین‌مخزنی:** برای وضعیت جامع Engine و تصمیم‌های ادغام شاخه‌ها، مرجع واحد [`PRODUCTION_MASTER_CHECKLIST.md`](https://github.com/heydarlouam/trustmoney_engine_v3/blob/integration/engine-refactor/PRODUCTION_MASTER_CHECKLIST.md) است. این سند فقط وضعیت اختصاصی Order Worker را نگه می‌دارد؛ وضعیت Engine در ادامه به‌روزرسانی شده است.
+
 > آخرین بازبینی: 2026-12-07  
 > مخزن: `heydarlouam/trustmoney-order-worker`  
 > وضعیت: **کد مستقل Worker آماده؛ انتشار و تست زنده به محیط‌های خارجی وابسته است.**
@@ -38,20 +40,20 @@ Worker:
 
 آخرین `main` بررسی‌شده: `512469677b600cc34ce549c7817d7a1ea9fe1473`.
 
-در Engine V3 روی main:
+در Engine V3:
 - `POST /internal/v1/order-intents` وجود دارد.
 - `X-Worker-Token` با مقایسه constant-time بررسی می‌شود.
 - مدل ورودی شامل `request_id`, `user_id`, `account_id`, `operation` و فیلدهای operation-specific است.
 - تنظیم پیش‌فرض HTTP host برابر `127.0.0.1` و port برابر `8080` است؛ این مقادیر کد هستند، نه اثبات تنظیمات یک سرور مستقرشده.
 - مسیر موجود ابتدا بعضی precheckهای mutable بازار را انجام می‌دهد و سپس receipt درخواست را ثبت/resolve می‌کند؛ بنابراین replay-stable idempotency هنوز روی Engine main اثبات نشده است.
 
-تغییر replay-stable در Engine PR #26 پیاده‌سازی شده اما هنوز Draft و ادغام‌نشده است. این PR به‌صورت stacked به PR #25 وابسته است و PR #25 نیز به PR #24 وابسته است:
-- [Engine PR #24 — Outbox account-version recovery](https://github.com/heydarlouam/trustmoney_engine_v3/pull/24) — Draft، base=main
-- [Engine PR #25 — account snapshot reconciliation](https://github.com/heydarlouam/trustmoney_engine_v3/pull/25) — Draft، base=PR #24 branch
-- [Engine PR #26 — replay-stable order idempotency](https://github.com/heydarlouam/trustmoney_engine_v3/pull/26) — Draft، base=PR #25 branch
-- Engine PR #27 بسته شده و ادغام نشده؛ PR #26 مسیر فعال فعلی است.
+وضعیت به‌روز زنجیره Engine در ممیزی 2026-12-08:
+- PRهای Engine #24 تا #29 در شاخه `production-readiness` ادغام شده‌اند؛ هنوز نباید فرض کرد که همه این commitها وارد Engine `main` شده‌اند.
+- PR #26 شامل replay-stable idempotency است و در `production-readiness` وجود دارد.
+- PR #27 superseded توسط PR #26 است و نباید جداگانه ادغام شود.
+- PR #30 (Price Worker protocol v1) همچنان Draft/open است؛ کدهای منتخب Engine آن به شاخه `integration/engine-refactor` منتقل شده‌اند. تست نهایی و پذیرش زنده هنوز انجام نشده است.
 
-این زنجیره متعلق به مخزن Engine است و نباید صرفاً برای سبز نشان‌دادن Roadmap در این مخزن Merge شود. تکمیل و تست آن باید در مخزن Engine، با رعایت وابستگی‌هایش انجام شود.
+این زنجیره متعلق به مخزن Engine است و نباید از مخزن Order Worker Merge شود. مرجع جاری شاخه‌ها، تصمیم‌های انتقال و تست نهایی، چک‌لیست اصلی Engine است.
 
 ## 3. قابلیت‌های تکمیل‌شده در Worker
 
@@ -100,7 +102,7 @@ Worker:
 
 ## 6. ترتیب ادامه تا آماده‌سازی Staging
 
-1. تکمیل و ادغام وابستگی‌های لازم در Engine V3 و اثبات replay-stable idempotency.
+1. تکمیل شاخه `integration/engine-refactor` در Engine V3، اجرای تست نهایی در انتهای توسعه و اثبات replay-stable idempotency؛ سپس پذیرش E2E.
 2. تهیه و راه‌اندازی سرور Engine V3.
 3. تعیین مقادیر واقعی Staging و هماهنگی Worker token از مسیر امن.
 4. انتشار آزمایشی Worker و بررسی Durable Object migration/runtime.
