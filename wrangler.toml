@@ -12,3 +12,5 @@ class_name = "UserRateLimiter"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["UserRateLimiter"]
+
+
